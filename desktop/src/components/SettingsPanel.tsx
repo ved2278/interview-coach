@@ -1,14 +1,161 @@
+import { useState } from "react";
+import type { ConfigMessage, Provider, SourceLabel } from "../lib/protocol";
 import { clampOpacity, MIN_OPACITY, type Theme, type UiSettings } from "../lib/settings";
 
 interface Props {
   settings: UiSettings;
   onChange: (next: UiSettings) => void;
   onClose: () => void;
+  config: ConfigMessage | null;
+  onSaveKey: (provider: Provider, key: string) => void;
+  onDeleteKey: (provider: Provider) => void;
 }
 
-export function SettingsPanel({ settings, onChange, onClose }: Props) {
+const PROVIDERS: { id: Provider; label: string; hint: string }[] = [
+  { id: "deepgram", label: "Deepgram", hint: "console.deepgram.com → API Keys ($200 free credit)" },
+  { id: "groq", label: "Groq", hint: "console.groq.com → API Keys (free daily limit)" },
+];
+
+function KeyRow({
+  label,
+  hint,
+  saved,
+  status,
+  onSave,
+  onDelete,
+}: {
+  label: string;
+  hint: string;
+  saved: boolean;
+  status: string | null;
+  onSave: (key: string) => void;
+  onDelete: () => void;
+}) {
+  const [value, setValue] = useState("");
   return (
-    <div role="dialog" aria-label="Settings" className="ic-pane space-y-3 rounded-lg border border-neutral-200 p-3 text-sm dark:border-neutral-700">
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-medium">{label}</span>
+        <span className={`text-xs ${saved ? "text-emerald-600" : "text-neutral-500"}`}>
+          {saved ? "✓ saved in Keychain" : "not set"}
+        </span>
+      </div>
+      <form
+        className="flex gap-1"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (value.trim()) onSave(value.trim());
+          setValue("");
+        }}
+      >
+        <input
+          type="password"
+          aria-label={`${label} API key`}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={saved ? "Replace key…" : "Paste API key"}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          className="min-w-0 flex-1 rounded border border-neutral-300 bg-transparent px-1.5 py-0.5 text-xs dark:border-neutral-600"
+        />
+        <button type="submit" disabled={!value.trim()} className="rounded bg-blue-600 px-2 text-xs text-white disabled:opacity-40">
+          Save
+        </button>
+        {saved && (
+          <button type="button" onClick={onDelete} className="rounded bg-neutral-200 px-2 text-xs text-neutral-900 dark:bg-neutral-700 dark:text-neutral-100">
+            Remove
+          </button>
+        )}
+      </form>
+      <p className="text-[11px] text-neutral-500">{status ?? hint}</p>
+    </div>
+  );
+}
+
+export function SettingsPanel({ settings, onChange, onClose, config, onSaveKey, onDeleteKey }: Props) {
+  const devices = config?.devices ?? [];
+  const engineNote = (name: string): string | null => {
+    const e = config?.engines.find((x) => x.name === name);
+    if (!e?.last_error) return null;
+    return e.cooling_down_s > 0 ? `${e.last_error} (retrying in ${e.cooling_down_s}s)` : e.last_error;
+  };
+  const setSource = (label: SourceLabel, patch: Partial<UiSettings["sources"]["you"]>) =>
+    onChange({ ...settings, sources: { ...settings.sources, [label]: { ...settings.sources[label], ...patch } } });
+
+  const deviceSelect = (label: SourceLabel, name: string) => {
+    const current = settings.sources[label].device;
+    const options = current && !devices.includes(current) ? [...devices, current] : devices;
+    return (
+      <select
+        aria-label={`${name} device`}
+        value={current ?? ""}
+        disabled={!settings.sources[label].enabled}
+        onChange={(e) => setSource(label, { device: e.target.value || null })}
+        className="max-w-[60%] rounded border border-neutral-300 bg-transparent px-1 py-0.5 text-xs disabled:opacity-50 dark:border-neutral-600"
+      >
+        {label === "you" && <option value="">System default</option>}
+        {options.map((d) => (
+          <option key={d} value={d}>
+            {d}
+            {!devices.includes(d) ? " (not found)" : ""}
+          </option>
+        ))}
+      </select>
+    );
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-label="Settings"
+      className="ic-pane max-h-[70vh] space-y-3 overflow-y-auto rounded-lg border border-neutral-200 p-3 text-sm dark:border-neutral-700"
+    >
+      <h3 className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Speech-to-text keys</h3>
+      {PROVIDERS.map((p) => (
+        <KeyRow
+          key={p.id}
+          {...p}
+          saved={config?.keys[p.id] ?? false}
+          status={engineNote(p.id)}
+          onSave={(k) => onSaveKey(p.id, k)}
+          onDelete={() => onDeleteKey(p.id)}
+        />
+      ))}
+      <p className="text-[11px] text-neutral-500">
+        Deepgram is tried first, then Groq, then offline Whisper if installed. Keys are stored in the macOS
+        Keychain and never shown again.
+      </p>
+
+      <h3 className="pt-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Audio sources</h3>
+      {config?.audio_error && <p className="text-xs text-amber-700 dark:text-amber-300">{config.audio_error}</p>}
+      <label className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={settings.sources.you.enabled}
+            onChange={(e) => setSource("you", { enabled: e.target.checked })}
+          />
+          Microphone (You)
+        </span>
+        {deviceSelect("you", "Microphone")}
+      </label>
+      <label className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={settings.sources.meeting.enabled}
+            onChange={(e) => setSource("meeting", { enabled: e.target.checked })}
+          />
+          Meeting audio
+        </span>
+        {deviceSelect("meeting", "Meeting audio")}
+      </label>
+      <p className="text-[11px] text-neutral-500">
+        Meeting audio comes from BlackHole 2ch: set the meeting app's speaker to your “Speakers + Coach”
+        device. Use headphones so the microphone doesn't pick up the meeting a second time.
+      </p>
+
+      <h3 className="pt-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Window</h3>
       <label className="flex items-center justify-between gap-2">
         <span>Theme</span>
         <select
@@ -40,9 +187,7 @@ export function SettingsPanel({ settings, onChange, onClose }: Props) {
           max={Math.round((1 - MIN_OPACITY) * 100)}
           step={5}
           value={Math.round((1 - settings.opacity) * 100)}
-          onChange={(e) =>
-            onChange({ ...settings, opacity: clampOpacity(1 - Number(e.target.value) / 100) })
-          }
+          onChange={(e) => onChange({ ...settings, opacity: clampOpacity(1 - Number(e.target.value) / 100) })}
         />
       </label>
       <label className="flex items-center justify-between gap-2">
@@ -61,9 +206,6 @@ export function SettingsPanel({ settings, onChange, onClose }: Props) {
           onChange={(e) => onChange({ ...settings, alwaysOnTop: e.target.checked })}
         />
       </label>
-      <p className="text-xs text-neutral-500">
-        API keys are added in milestone 2 and stored in the macOS Keychain, not here.
-      </p>
       <button type="button" onClick={onClose} className="text-xs font-medium text-blue-600">
         Done
       </button>

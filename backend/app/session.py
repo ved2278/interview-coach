@@ -58,6 +58,9 @@ class Session:
         """True only while audio/screen capture is allowed to run."""
         return self.state is State.RUNNING
 
+    def can(self, action: Action) -> bool:
+        return (self.state, action) in _TRANSITIONS
+
     def apply(self, action: Action) -> State:
         nxt = _TRANSITIONS.get((self.state, action))
         if nxt is None:

@@ -17,9 +17,10 @@ const STATUS_TEXT: Record<string, string> = {
 };
 
 export default function App() {
-  const { status, session, receivedAt, lastError, control, setMode } = useBackend();
-  const [now, setNow] = useState(() => performance.now());
   const [settings, setSettings] = useState<UiSettings>(() => loadSettings());
+  const backend = useBackend(settings.sources);
+  const { status, session, receivedAt, notice, control, setMode } = backend;
+  const [now, setNow] = useState(() => performance.now());
   const [showSettings, setShowSettings] = useState(false);
   const [prefersDark, setPrefersDark] = useState(
     () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false,
@@ -61,6 +62,17 @@ export default function App() {
     setWindowBlur(settings.blur).catch(() => {});
   }, [settings.blur]);
 
+  // Send audio-source changes to the backend (the initial value goes on connect).
+  const firstSources = useRef(true);
+  const { setSources } = backend;
+  useEffect(() => {
+    if (firstSources.current) {
+      firstSources.current = false;
+      return;
+    }
+    setSources(settings.sources);
+  }, [settings.sources, setSources]);
+
   // Tick once a second only while capturing, so an idle window costs no CPU.
   useEffect(() => {
     if (!session?.capturing) return;
@@ -90,7 +102,14 @@ export default function App() {
       </header>
 
       {showSettings && (
-        <SettingsPanel settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)} />
+        <SettingsPanel
+          settings={settings}
+          onChange={setSettings}
+          onClose={() => setShowSettings(false)}
+          config={backend.config}
+          onSaveKey={backend.saveKey}
+          onDeleteKey={backend.deleteKey}
+        />
       )}
 
       <ControlBar
@@ -101,13 +120,33 @@ export default function App() {
       />
       <ModeTabs mode={session?.mode ?? "short"} disabled={!connected} onChange={setMode} />
 
-      {lastError && (
-        <p role="alert" className="rounded bg-amber-100 px-2 py-1 text-xs text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">
-          {lastError}
+      {notice && (
+        <p
+          role="alert"
+          className={`flex items-start gap-2 rounded px-2 py-1 text-xs ${
+            notice.kind === "error"
+              ? "bg-red-100 text-red-900 dark:bg-red-900/40 dark:text-red-200"
+              : "bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200"
+          }`}
+        >
+          <span className="flex-1">{notice.text}</span>
+          <button type="button" aria-label="Dismiss" onClick={backend.dismissNotice} className="opacity-70">
+            ×
+          </button>
+        </p>
+      )}
+      {connected && backend.config && !backend.config.keys.deepgram && !backend.config.keys.groq && (
+        <p className="rounded bg-blue-50 px-2 py-1 text-xs text-blue-900 dark:bg-blue-900/30 dark:text-blue-200">
+          Add a free Deepgram or Groq key in ⚙︎ Settings to turn speech into text.
         </p>
       )}
 
-      <TranscriptPane />
+      <TranscriptPane
+        lines={backend.lines}
+        capturing={session?.capturing ?? false}
+        levels={backend.levels}
+        onClear={backend.clearTranscript}
+      />
       <AnswerPane />
 
       <footer className="text-[10px] leading-snug text-neutral-500">

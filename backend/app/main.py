@@ -2,16 +2,29 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
+from collections.abc import Sequence
+from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
+from .audio.devices import AudioUnavailable, list_input_devices
 from .config import Settings
-from .session import Action, InvalidTransition, Mode, Session
+from .hub import Hub
+from .pipeline import Pipeline, SourceFactory, device_source_factory
+from .secrets import InvalidKey, KeyStore
+from .session import Action, Mode, Session
+from .stt.base import SttEngine
+from .stt.deepgram import DeepgramStt
+from .stt.groq import GroqStt
+from .stt.local import LocalWhisperStt
+from .stt.router import SttRouter
 
 # Close codes in the 4000-4999 private range.
 CLOSE_UNAUTHORIZED = 4401
@@ -26,13 +39,73 @@ ALLOWED_ORIGINS = [
 ]
 
 
-def create_app(settings: Settings) -> FastAPI:
+class Context:
+    """Everything one backend process owns."""
+
+    def __init__(
+        self,
+        keys: KeyStore,
+        engines: Sequence[SttEngine] | None,
+        source_factory: SourceFactory,
+        http: httpx.AsyncClient,
+        list_devices: Any = list_input_devices,
+    ) -> None:
+        self.session = Session()
+        self.hub = Hub()
+        self.keys = keys
+        self.http = http
+        self.list_devices = list_devices
+        if engines is None:
+            engines = [
+                DeepgramStt(lambda: keys.get("deepgram"), http),
+                GroqStt(lambda: keys.get("groq"), http),
+                LocalWhisperStt(),
+            ]
+        self.router = SttRouter(engines)
+        self.pipeline = Pipeline(self.router, self.hub.broadcast, source_factory)
+        self.background: set[asyncio.Task[None]] = set()
+
+    def config_message(self) -> dict[str, Any]:
+        try:
+            devices = [d.name for d in self.list_devices()]
+            audio_error = None
+        except AudioUnavailable as exc:
+            devices, audio_error = [], str(exc)
+        return {
+            "type": "config",
+            "keys": self.keys.configured(),
+            "engines": self.router.status(),
+            "devices": devices,
+            "audio_error": audio_error,
+            "sources": {k: v.to_json() for k, v in self.pipeline.config.items()},
+        }
+
+
+def create_app(
+    settings: Settings,
+    keys: KeyStore | None = None,
+    engines: Sequence[SttEngine] | None = None,
+    source_factory: SourceFactory = device_source_factory,
+    list_devices: Any = list_input_devices,
+) -> FastAPI:
+    http = httpx.AsyncClient()
+    ctx = Context(keys or KeyStore(), engines, source_factory, http, list_devices)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        yield
+        await ctx.pipeline.stop()
+        if ctx.background:
+            await asyncio.wait(set(ctx.background), timeout=5)
+        await http.aclose()
+
     app = FastAPI(
         title="Interview Coach backend",
         version=__version__,
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
+        lifespan=lifespan,
     )
     app.add_middleware(
         CORSMiddleware,
@@ -40,12 +113,12 @@ def create_app(settings: Settings) -> FastAPI:
         allow_methods=["GET"],
         allow_headers=[],
     )
-    session = Session()
-    app.state.session = session
+    app.state.ctx = ctx
+    app.state.session = ctx.session
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
-        return {"status": "ok", "version": __version__, "state": session.state.value}
+        return {"status": "ok", "version": __version__, "state": ctx.session.state.value}
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket) -> None:
@@ -54,14 +127,19 @@ def create_app(settings: Settings) -> FastAPI:
             await websocket.close(code=CLOSE_UNAUTHORIZED)
             return
         await websocket.accept()
-        await websocket.send_json(session.snapshot())
+        ctx.hub.clients.add(websocket)
         try:
+            await websocket.send_json(ctx.session.snapshot())
             while True:
                 raw = await websocket.receive_text()
-                reply = handle_message(session, raw)
+                reply = await handle_message(ctx, raw)
                 await websocket.send_json(reply)
+                if reply.get("type") == "state":
+                    await ctx.hub.broadcast(reply, exclude=websocket)
         except WebSocketDisconnect:
-            return
+            pass
+        finally:
+            ctx.hub.clients.discard(websocket)
 
     return app
 
@@ -70,7 +148,30 @@ def _error(message: str) -> dict[str, Any]:
     return {"type": "error", "message": message}
 
 
-def handle_message(session: Session, raw: str) -> dict[str, Any]:
+async def _control(ctx: Context, action: Action) -> dict[str, Any]:
+    session = ctx.session
+    if not session.can(action):
+        return _error(f"cannot {action.value} while {session.state.value}")
+    if action in (Action.START, Action.RESUME):
+        try:
+            warnings = await ctx.pipeline.start()
+        except AudioUnavailable as exc:
+            return _error(f"Could not start audio capture. {exc}")
+        session.apply(action)
+        for w in warnings:
+            await ctx.hub.broadcast({"type": "warning", "message": w})
+        return session.snapshot()
+    # pause / stop: devices close now; speech already captured finishes in the background.
+    session.apply(action)
+    drain = ctx.pipeline.halt()
+    if drain is not None:
+        task = asyncio.create_task(drain())
+        ctx.background.add(task)
+        task.add_done_callback(ctx.background.discard)
+    return session.snapshot()
+
+
+async def handle_message(ctx: Context, raw: str) -> dict[str, Any]:
     """Apply one client message and return the reply to send back."""
     if len(raw.encode()) > MAX_MESSAGE_BYTES:
         return _error("message too large")
@@ -85,22 +186,51 @@ def handle_message(session: Session, raw: str) -> dict[str, Any]:
     if kind == "ping":
         return {"type": "pong"}
     if kind == "get_state":
-        return session.snapshot()
+        return ctx.session.snapshot()
     if kind == "control":
         try:
             action = Action(msg.get("action"))
         except ValueError:
             return _error("unknown action; use start, pause, resume or stop")
-        try:
-            session.apply(action)
-        except InvalidTransition as exc:
-            return _error(str(exc))
-        return session.snapshot()
+        return await _control(ctx, action)
     if kind == "set_mode":
         try:
             mode = Mode(msg.get("mode"))
         except ValueError:
             return _error("unknown mode; use short, detailed or coding")
-        session.set_mode(mode)
-        return session.snapshot()
+        ctx.session.set_mode(mode)
+        return ctx.session.snapshot()
+    if kind == "get_config":
+        return ctx.config_message()
+    if kind == "set_key":
+        provider, key = msg.get("provider"), msg.get("key")
+        if not isinstance(provider, str) or not isinstance(key, str):
+            return _error("set_key needs provider and key")
+        try:
+            ctx.keys.set(provider, key)
+        except InvalidKey as exc:
+            return _error(str(exc))
+        except Exception:  # noqa: BLE001 - keychain refused
+            return _error("Could not save the key to the macOS Keychain.")
+        ctx.router.clear_cooldown(provider)
+        return ctx.config_message()
+    if kind == "delete_key":
+        provider = msg.get("provider")
+        try:
+            ctx.keys.delete(str(provider))
+        except InvalidKey as exc:
+            return _error(str(exc))
+        return ctx.config_message()
+    if kind == "set_sources":
+        sources = msg.get("sources")
+        if not isinstance(sources, dict):
+            return _error("set_sources needs a sources object")
+        ctx.pipeline.set_sources(sources)
+        if ctx.pipeline.running:  # apply new devices immediately
+            await ctx.pipeline.stop()
+            try:
+                await ctx.pipeline.start()
+            except AudioUnavailable as exc:
+                await ctx.hub.broadcast({"type": "warning", "message": str(exc)})
+        return ctx.config_message()
     return _error(f"unknown message type: {kind!r}")

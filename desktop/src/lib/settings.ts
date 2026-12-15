@@ -1,5 +1,7 @@
 // Small per-device UI preferences, kept in localStorage (never secrets).
 
+import type { SourcesConfig } from "./protocol";
+
 export type Theme = "system" | "light" | "dark";
 
 export interface UiSettings {
@@ -10,7 +12,14 @@ export interface UiSettings {
   opacity: number;
   /** Blur what is behind the window (macOS vibrancy) so text stays readable. */
   blur: boolean;
+  /** Which audio to transcribe, and from which input device. */
+  sources: SourcesConfig;
 }
+
+export const DEFAULT_SOURCES: SourcesConfig = {
+  you: { enabled: true, device: null },
+  meeting: { enabled: true, device: "BlackHole 2ch" },
+};
 
 export const MIN_OPACITY = 0.3;
 
@@ -20,6 +29,7 @@ export const DEFAULT_SETTINGS: UiSettings = {
   alwaysOnTop: true,
   opacity: 1,
   blur: true,
+  sources: DEFAULT_SOURCES,
 };
 
 const KEY = "interview-coach.settings.v1";
@@ -37,6 +47,7 @@ export function loadSettings(storage: Pick<Storage, "getItem"> | undefined = glo
       alwaysOnTop: typeof parsed.alwaysOnTop === "boolean" ? parsed.alwaysOnTop : DEFAULT_SETTINGS.alwaysOnTop,
       opacity: parsed.opacity === undefined ? DEFAULT_SETTINGS.opacity : clampOpacity(Number(parsed.opacity)),
       blur: typeof parsed.blur === "boolean" ? parsed.blur : DEFAULT_SETTINGS.blur,
+      sources: parseSources(parsed.sources),
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -77,4 +88,19 @@ export function resolveDark(theme: Theme, prefersDark: boolean): boolean {
 export function paneBacking(opacity: number): number {
   if (opacity >= 1) return 0;
   return 0.5;
+}
+
+function parseSources(v: unknown): SourcesConfig {
+  const out: SourcesConfig = {
+    you: { ...DEFAULT_SOURCES.you },
+    meeting: { ...DEFAULT_SOURCES.meeting },
+  };
+  if (typeof v !== "object" || v === null) return out;
+  for (const label of ["you", "meeting"] as const) {
+    const item = (v as Record<string, unknown>)[label] as Record<string, unknown> | undefined;
+    if (!item) continue;
+    if (typeof item.enabled === "boolean") out[label].enabled = item.enabled;
+    if (item.device === null || typeof item.device === "string") out[label].device = item.device as string | null;
+  }
+  return out;
 }

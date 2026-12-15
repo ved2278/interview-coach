@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "interview-coach-backend"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local FastAPI backend for Interview Coach (practice coach + disclosed copilot)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -14,13 +14,20 @@ dependencies = [
   "uvicorn>=0.30,<1.0",
   "websockets>=12",
   "pydantic>=2.7,<3",
+  "httpx>=0.27",
+  "numpy>=1.26",
+  "sounddevice>=0.5",
+  "keyring>=25",
 ]
 
 [project.optional-dependencies]
 dev = [
   "pytest>=8",
-  "httpx>=0.27",
   "ruff>=0.6",
+]
+# Offline speech-to-text (whisper.cpp). Optional: builds native code, ~150 MB model.
+offline = [
+  "pywhispercpp>=1.3",
 ]
 
 [tool.setuptools.packages.find]
@@ -29,6 +36,7 @@ include = ["app*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+pythonpath = ["."]
 filterwarnings = ["ignore:Using `httpx` with `starlette.testclient`"]
 
 [tool.ruff]

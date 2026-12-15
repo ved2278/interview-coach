@@ -58,6 +58,7 @@ describe("settings", () => {
       alwaysOnTop: false,
       opacity: 1,
       blur: true,
+      sources: DEFAULT_SETTINGS.sources,
     });
     expect(loadSettings({ getItem: () => '{"opacity":0.05,"blur":false}' })).toMatchObject({
       opacity: 0.3,
@@ -96,7 +97,16 @@ describe("transparency", () => {
 
   it("slider sets opacity and blur toggle works", () => {
     const onChange = vi.fn();
-    render(<SettingsPanel settings={DEFAULT_SETTINGS} onChange={onChange} onClose={() => {}} />);
+    render(
+      <SettingsPanel
+        settings={DEFAULT_SETTINGS}
+        onChange={onChange}
+        onClose={() => {}}
+        config={null}
+        onSaveKey={() => {}}
+        onDeleteKey={() => {}}
+      />,
+    );
     const slider = screen.getByRole("slider", { name: "Transparency" });
     expect(slider).toHaveAttribute("max", "70");
     fireEvent.change(slider, { target: { value: "40" } });

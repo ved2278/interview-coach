@@ -10,7 +10,7 @@ use serde::Serialize;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
-    AppHandle, Emitter, Manager, RunEvent, State,
+    AppHandle, Emitter, Manager, RunEvent, State, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
@@ -207,12 +207,28 @@ pub fn run() {
             }
             Ok(())
         })
+        // The close button hides the window to the menu bar; Quit (menu or Cmd+Q) exits.
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == WINDOW_LABEL {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .build(tauri::generate_context!())
         .expect("failed to build Interview Coach")
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
-                stop_backend(app);
+        .run(|app, event| match event {
+            RunEvent::Exit => stop_backend(app),
+            // Clicking the Dock icon brings a hidden window back.
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => {
+                if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
             }
+            _ => {}
         });
 }
 

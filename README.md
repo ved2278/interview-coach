@@ -18,7 +18,7 @@ A lightweight macOS desktop app for **DevOps / SRE interview practice**, built t
 | Milestone | Scope | State |
 | --- | --- | --- |
 | 1. Skeleton + CI | Tauri shell, floating window, tray indicator, shortcuts, FastAPI backend, CI | **Done** |
-| 2. Audio + STT | Mic + BlackHole capture, VAD, Groq Whisper / whisper.cpp, live transcript | Next |
+| 2. Audio + STT | Mic + BlackHole capture, voice detection, Deepgram / Groq / whisper.cpp, live transcript, Keychain keys | **Done** |
 | 3. Practice coach | Question bank, knowledge packs, answer scoring | Planned |
 | 4. Screen solver | Region capture, Apple Vision OCR, coding answers | Planned |
 | 5. Live copilot | Question detection, 3 answer modes, history, Keychain keys | Planned |
@@ -56,6 +56,20 @@ if the app crashes).
 | ⌘⇧X | Stop |
 | ⌘⇧H | Show / hide the window |
 
+The window's close button hides it to the menu bar; quit from the menu-bar icon or ⌘Q.
+
+## Speech-to-text setup (free)
+
+1. **Meeting audio:** install BlackHole 2ch, then in Audio MIDI Setup create a Multi-Output
+   Device with *Built-in Output* + *BlackHole 2ch* (drift correction on BlackHole). Set the
+   meeting app's speaker to it. Use headphones so the mic doesn't hear the meeting twice.
+2. **Keys:** in ⚙︎ Settings paste a **Deepgram** key ($200 one-time free credit, no card) and/or
+   a **Groq** key (free daily limit). They are stored in the macOS Keychain.
+3. **Offline (optional):** `backend/.venv/bin/pip install -e "backend[offline]"` adds
+   whisper.cpp as a last-resort engine (builds native code; slow on a 2017 Air).
+4. The first Start asks for **microphone permission** (in dev mode it is requested for
+   Terminal). Allow it in System Preferences → Security & Privacy → Microphone.
+
 ## Tests
 
 ```bash
@@ -71,8 +85,9 @@ secrets with gitleaks.
 ## Cost
 
 Everything here is free for a public repository: GitHub Actions (including the macOS Intel
-runner), Releases and Pages. From milestone 2 the default AI engine is Groq's free tier
-(rate-limited); paid APIs are optional and off by default. Apple code signing (US$99/year) is
+runner), Releases and Pages. Speech-to-text uses Deepgram's one-time $200 free credit
+(~43,000 minutes of Nova-3, per Deepgram's pricing page), then Groq's free tier, then offline
+Whisper. Paid APIs are optional and off by default. Apple code signing (US$99/year) is
 skipped, so the first launch of a release build needs right-click → Open.
 
 ## Security

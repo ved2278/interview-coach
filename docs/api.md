@@ -1,4 +1,4 @@
-# Backend API (milestone 1)
+# Backend API (milestone 2)
 
 The backend listens on `127.0.0.1:<IC_PORT>` only.
 
@@ -29,6 +29,10 @@ current state. Each client message gets exactly one reply.
 | `{"type":"set_mode","mode":"short"\|"detailed"\|"coding"}` | Answer style |
 | `{"type":"get_state"}` | Current state |
 | `{"type":"ping"}` | `{"type":"pong"}` |
+| `{"type":"get_config"}` | `config` (below) |
+| `{"type":"set_key","provider":"deepgram"\|"groq","key":"…"}` | Saves to the macOS Keychain; replies `config` |
+| `{"type":"delete_key","provider":"deepgram"\|"groq"}` | Removes it; replies `config` |
+| `{"type":"set_sources","sources":{"you":{"enabled":true,"device":null},"meeting":{"enabled":true,"device":"BlackHole 2ch"}}}` | Audio inputs (`null` = system default); applied live; replies `config` |
 
 ### Server → client
 
@@ -36,6 +40,32 @@ current state. Each client message gets exactly one reply.
 {"type":"state","state":"running","mode":"short","capturing":true,"active_seconds":12.5}
 {"type":"error","message":"cannot pause while idle"}
 ```
+
+Pushed by the server while capturing (any order, interleaved with replies):
+
+```json
+{"type":"level","source":"you","db":-32.5}
+{"type":"transcript","source":"meeting","text":"How would you…","engine":"deepgram","at":1765850000.12,"duration":2.4}
+{"type":"stt_error","message":"Speech-to-text unavailable: deepgram: Deepgram credit used up"}
+{"type":"warning","message":"Meeting audio: 'BlackHole 2ch' not found…"}
+```
+
+`config` never contains key values, only whether each is set:
+
+```json
+{"type":"config","keys":{"deepgram":true,"groq":false},
+ "engines":[{"name":"deepgram","configured":true,"cooling_down_s":0,"last_error":null}],
+ "devices":["Built-in Microphone","BlackHole 2ch"],"audio_error":null,
+ "sources":{"you":{"enabled":true,"device":null},"meeting":{"enabled":true,"device":"BlackHole 2ch"}}}
+```
+
+## Audio pipeline
+
+Mic and meeting audio (BlackHole) → 16 kHz mono → voice detection (adaptive noise floor;
+segments 0.4–15 s, at least 250 ms of voice) → speech-to-text, trying **Deepgram → Groq →
+offline whisper.cpp**; an engine that hits a limit or rejects its key is skipped for a while
+(`cooling_down_s`). Audio stays in memory and is never written to disk. Pause/Stop close the
+devices immediately; speech already captured still finishes.
 
 ### Transitions
 

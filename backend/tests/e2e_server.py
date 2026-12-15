@@ -1,0 +1,69 @@
+"""Backend with simulated audio + speech-to-text, for UI end-to-end runs (not shipped).
+
+Usage: IC_TOKEN=... IC_PORT=8765 python -m tests.e2e_server
+"""
+
+import itertools
+
+import numpy as np
+import uvicorn
+
+from app.config import Settings
+from app.main import create_app
+from app.secrets import KeyStore
+from tests.fakes import MemoryKeyring, ScriptedSource, devices, silence, speechlike
+
+LINES = {
+    "meeting": itertools.cycle(
+        [
+            "How would you roll back a failed AKS node pool upgrade?",
+            "And how do you keep secrets out of a Terraform state file?",
+        ]
+    ),
+    "you": itertools.cycle(
+        [
+            "I would cordon and drain the new pool, then scale the old one back up.",
+            "Use a remote backend with encryption and mark outputs as sensitive.",
+        ]
+    ),
+}
+
+
+class ScriptedEngine:
+    name = "deepgram"
+
+    def __init__(self, keys):
+        self.keys = keys
+        self.turn = itertools.count()
+
+    def configured(self):
+        return bool(self.keys.get("deepgram"))
+
+    async def transcribe(self, samples):
+        # Louder clips are the meeting (see factory), quieter ones are you.
+        loud = float(np.abs(samples).max()) > 0.25
+        return next(LINES["meeting" if loud else "you"])
+
+
+def factory(label, device):
+    amp = 0.35 if label == "meeting" else 0.2
+    gap = 0.5 if label == "meeting" else 2.8
+    one = np.concatenate([silence(gap), speechlike(1.6, amp=amp), silence(2.6 - gap + 1.2)])
+    return ScriptedSource(label, np.tile(one, 6), realtime=True)
+
+
+def main():
+    settings = Settings.from_env()
+    keys = KeyStore(MemoryKeyring())
+    app = create_app(
+        settings,
+        keys=keys,
+        engines=[ScriptedEngine(keys)],
+        source_factory=factory,
+        list_devices=devices,
+    )
+    uvicorn.run(app, host="127.0.0.1", port=settings.port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()
