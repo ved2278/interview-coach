@@ -19,7 +19,7 @@ A lightweight macOS desktop app for **DevOps / SRE interview practice**, built t
 | --- | --- | --- |
 | 1. Skeleton + CI | Tauri shell, floating window, tray indicator, shortcuts, FastAPI backend, CI | **Done** |
 | 2. Audio + STT | Mic + BlackHole capture, voice detection, Deepgram / Groq / whisper.cpp, live transcript, Keychain keys | **Done** |
-| 3. Practice coach | Question bank, knowledge packs, answer scoring | Planned |
+| 3. Practice coach | 96-question bank (12 topics), spoken-answer scoring, model answers, history | **Done** |
 | 4. Screen solver | Region capture, Apple Vision OCR, coding answers | Planned |
 | 5. Live copilot | Question detection, 3 answer modes, history, Keychain keys | Planned |
 | 6. Package + release | Bundled backend, .dmg via GitHub Actions, GitHub Release | Planned |
@@ -69,6 +69,19 @@ The window's close button hides it to the menu bar; quit from the menu-bar icon 
    whisper.cpp as a last-resort engine (builds native code; slow on a 2017 Air).
 4. The first Start asks for **microphone permission** (in dev mode it is requested for
    Terminal). Allow it in System Preferences → Security & Privacy → Microphone.
+
+## Practice coach
+
+Pick a topic and level, press **New question**, press **Start** and answer out loud: your words
+fill the answer box (or type). **Score answer** returns a score out of 10, what you covered, what
+you missed, coaching feedback and a model answer whose length follows the Short / Detailed /
+Coding switch (Coding adds exact commands or code). **History** shows your average per topic;
+delete single attempts or everything. History is a local SQLite file
+(`~/Library/Application Support/InterviewCoach/coach.db`, owner-only permissions).
+
+AI engines, tried in order: **Mistral** (free Experiment plan, turn off data training in
+Admin → Privacy), **Groq** (free daily limit), **Claude** (optional, paid). Questions live in
+`backend/app/knowledge/questions/*.json`: add your own in the same format.
 
 ## Tests
 

@@ -16,11 +16,12 @@ const line = (at: number, source: "you" | "meeting" = "you", text = "hello"): Tr
 
 const config: ConfigMessage = {
   type: "config",
-  keys: { deepgram: true, groq: false },
+  keys: { deepgram: true, groq: false, mistral: false, anthropic: false },
   engines: [
     { name: "deepgram", configured: true, cooling_down_s: 0, last_error: null },
     { name: "groq", configured: false, cooling_down_s: 42, last_error: "Groq free-tier limit reached" },
   ],
+  llm: [],
   devices: ["Built-in Microphone", "BlackHole 2ch"],
   audio_error: null,
   sources: DEFAULT_SETTINGS.sources,
@@ -110,7 +111,7 @@ describe("SettingsPanel keys and sources", () => {
   it("saves a trimmed key, clears the field, never shows stored keys", () => {
     const p = setup();
     expect(screen.getByText("✓ saved in Keychain")).toBeInTheDocument();
-    expect(screen.getByText("not set")).toBeInTheDocument();
+    expect(screen.getAllByText("not set")).toHaveLength(3);
     expect(screen.getByText(/Groq free-tier limit reached \(retrying in 42s\)/)).toBeInTheDocument();
     const input = screen.getByLabelText("Groq API key") as HTMLInputElement;
     expect(input.type).toBe("password");

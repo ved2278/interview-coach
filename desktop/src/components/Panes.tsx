@@ -109,14 +109,3 @@ export function TranscriptPane({ lines, capturing, levels, onClear }: Transcript
     </Pane>
   );
 }
-
-export function AnswerPane() {
-  return (
-    <Pane title="Questions & answers">
-      <Empty>
-        Detected questions and answers are added in milestones 3–5. Pick the answer style
-        above; it is already saved in the session.
-      </Empty>
-    </Pane>
-  );
-}

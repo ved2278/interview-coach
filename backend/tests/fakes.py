@@ -130,3 +130,36 @@ def devices():
         InputDevice(0, "Built-in Microphone", 2, 44100, True),
         InputDevice(1, "BlackHole 2ch", 2, 48000, False),
     ]
+
+
+GOOD_SCORE = (
+    '{"score": 7, "covered": ["describe pod", "logs --previous"], '
+    '"missed": ["OOMKilled"], "feedback": "Good start.", '
+    '"model_answer": "I start with kubectl describe pod..."}'
+)
+
+
+class FakeLlm:
+    """Scripted chat engine; records requests."""
+
+    def __init__(
+        self,
+        name: str,
+        reply: str = GOOD_SCORE,
+        error: Exception | None = None,
+        configured: bool = True,
+    ) -> None:
+        self.name = name
+        self.reply = reply
+        self.error = error
+        self._configured = configured
+        self.requests: list = []
+
+    def configured(self) -> bool:
+        return self._configured
+
+    async def complete(self, req):
+        self.requests.append(req)
+        if self.error is not None:
+            raise self.error
+        return self.reply

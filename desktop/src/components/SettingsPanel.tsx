@@ -11,9 +11,17 @@ interface Props {
   onDeleteKey: (provider: Provider) => void;
 }
 
-const PROVIDERS: { id: Provider; label: string; hint: string }[] = [
+const SPEECH: { id: Provider; label: string; hint: string }[] = [
   { id: "deepgram", label: "Deepgram", hint: "console.deepgram.com → API Keys ($200 free credit)" },
-  { id: "groq", label: "Groq", hint: "console.groq.com → API Keys (free daily limit)" },
+  { id: "groq", label: "Groq", hint: "console.groq.com → API Keys (free daily limit; also used for AI answers)" },
+];
+const AI: { id: Provider; label: string; hint: string }[] = [
+  {
+    id: "mistral",
+    label: "Mistral",
+    hint: "console.mistral.ai → Experiment plan (free) → API Keys. Turn off data training in Admin → Privacy.",
+  },
+  { id: "anthropic", label: "Claude (optional, paid)", hint: "platform.claude.com → API Keys. Pennies per answer." },
 ];
 
 function KeyRow({
@@ -75,7 +83,7 @@ function KeyRow({
 export function SettingsPanel({ settings, onChange, onClose, config, onSaveKey, onDeleteKey }: Props) {
   const devices = config?.devices ?? [];
   const engineNote = (name: string): string | null => {
-    const e = config?.engines.find((x) => x.name === name);
+    const e = config?.engines.find((x) => x.name === name && x.last_error) ?? config?.llm.find((x) => x.name === name);
     if (!e?.last_error) return null;
     return e.cooling_down_s > 0 ? `${e.last_error} (retrying in ${e.cooling_down_s}s)` : e.last_error;
   };
@@ -111,7 +119,7 @@ export function SettingsPanel({ settings, onChange, onClose, config, onSaveKey, 
       className="ic-pane max-h-[70vh] space-y-3 overflow-y-auto rounded-lg border border-neutral-200 p-3 text-sm dark:border-neutral-700"
     >
       <h3 className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Speech-to-text keys</h3>
-      {PROVIDERS.map((p) => (
+      {SPEECH.map((p) => (
         <KeyRow
           key={p.id}
           {...p}
@@ -122,8 +130,23 @@ export function SettingsPanel({ settings, onChange, onClose, config, onSaveKey, 
         />
       ))}
       <p className="text-[11px] text-neutral-500">
-        Deepgram is tried first, then Groq, then offline Whisper if installed. Keys are stored in the macOS
-        Keychain and never shown again.
+        Speech: Deepgram first, then Groq, then offline Whisper if installed.
+      </p>
+
+      <h3 className="pt-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">AI answer keys</h3>
+      {AI.map((p) => (
+        <KeyRow
+          key={p.id}
+          {...p}
+          saved={config?.keys[p.id] ?? false}
+          status={engineNote(p.id)}
+          onSave={(k) => onSaveKey(p.id, k)}
+          onDelete={() => onDeleteKey(p.id)}
+        />
+      ))}
+      <p className="text-[11px] text-neutral-500">
+        Scoring and answers: Mistral first, then Groq, then Claude. All keys are stored in the macOS Keychain
+        and never shown again.
       </p>
 
       <h3 className="pt-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Audio sources</h3>

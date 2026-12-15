@@ -7,11 +7,16 @@ from tests.fakes import KEY_A, MemoryKeyring
 def test_set_get_delete_round_trip():
     kr = MemoryKeyring()
     ks = KeyStore(kr)
-    assert ks.configured() == {"deepgram": False, "groq": False}
+    assert ks.configured() == {
+        "deepgram": False,
+        "groq": False,
+        "mistral": False,
+        "anthropic": False,
+    }
     ks.set("deepgram", f"  {KEY_A}\n")
     assert kr.data[(SERVICE, "deepgram")] == KEY_A
     assert ks.get("deepgram") == KEY_A
-    assert ks.configured() == {"deepgram": True, "groq": False}
+    assert ks.configured()["deepgram"] is True
     ks.delete("deepgram")
     ks.delete("deepgram")  # idempotent
     assert ks.get("deepgram") is None
@@ -28,6 +33,7 @@ def test_rejects_malformed_keys(bad):
 def test_rejects_unknown_provider_and_survives_broken_keychain():
     with pytest.raises(InvalidKey):
         KeyStore(MemoryKeyring()).set("openai", KEY_A)
+    KeyStore(MemoryKeyring()).set("anthropic", "sk-ant-" + "x" * 40)
 
     class Broken(MemoryKeyring):
         def get_password(self, service, username):

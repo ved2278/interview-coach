@@ -1,4 +1,4 @@
-# Backend API (milestone 2)
+# Backend API (milestone 3)
 
 The backend listens on `127.0.0.1:<IC_PORT>` only.
 
@@ -66,6 +66,21 @@ segments 0.4–15 s, at least 250 ms of voice) → speech-to-text, trying **Deep
 offline whisper.cpp**; an engine that hits a limit or rejects its key is skipped for a while
 (`cooling_down_s`). Audio stays in memory and is never written to disk. Pause/Stop close the
 devices immediately; speech already captured still finishes.
+
+## Practice coach messages
+
+| Client → server | Reply |
+| --- | --- |
+| `{"type":"get_topics"}` | `{"type":"topics","topics":[{"id","name","count"}],"levels":["mid","senior"]}` |
+| `{"type":"next_question","topic":"kubernetes"\|null,"level":"mid"\|"senior"\|null}` | `{"type":"question","id","topic","topic_name","level","text"}` (avoids the last 40) |
+| `{"type":"score_answer","request_id":"r1","question_id":"k8s-01","answer":"…"}` | `{"type":"scoring","request_id"}` at once; later `score` or `score_error` (same `request_id`) |
+| `{"type":"get_history","limit":50}` | `{"type":"history","attempts":[…],"stats":[{"topic","count","average"}]}` |
+| `{"type":"get_attempt","id":3}` | `{"type":"attempt", … , "answer", "result"}` |
+| `{"type":"delete_history","id":3}` or without `id` (all) | `history` |
+
+`score`: `{"type":"score","request_id","attempt_id","question_id","question","mode","engine","score":0-10,"covered":[…],"missed":[…],"feedback","model_answer"}`.
+The answer mode is the session's Short / Detailed / Coding setting. A question unknown to the bank
+can be scored by sending `question` (text) instead of `question_id`.
 
 ### Transitions
 

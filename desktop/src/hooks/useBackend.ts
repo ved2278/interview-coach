@@ -4,6 +4,11 @@ import { getBackendEndpoint, setCaptureIndicator } from "../lib/platform";
 import type {
   AnswerMode,
   ConfigMessage,
+  HistoryMessage,
+  Level,
+  QuestionMessage,
+  ScoreMessage,
+  Topic,
   ControlAction,
   Provider,
   SourceLabel,
@@ -17,6 +22,17 @@ export const MAX_LINES = 500;
 export interface Notice {
   kind: "error" | "warning";
   text: string;
+}
+
+export interface PracticeView {
+  topics: Topic[];
+  question: QuestionMessage | null;
+  /** Unix seconds when the current question appeared (answer lines start after it). */
+  questionAt: number;
+  scoringId: string | null;
+  score: ScoreMessage | null;
+  scoreError: string | null;
+  history: HistoryMessage | null;
 }
 
 export interface BackendView {
@@ -34,6 +50,11 @@ export interface BackendView {
   saveKey: (provider: Provider, key: string) => void;
   deleteKey: (provider: Provider) => void;
   setSources: (sources: SourcesConfig) => void;
+  practice: PracticeView;
+  nextQuestion: (topic: string | null, level: Level | null) => void;
+  scoreAnswer: (answer: string) => void;
+  loadHistory: () => void;
+  deleteHistory: (id?: number) => void;
 }
 
 /** Keep the newest MAX_LINES, ordered by when the speech started. */
@@ -52,6 +73,17 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
   const [lines, setLines] = useState<TranscriptMessage[]>([]);
   const [levels, setLevels] = useState<Record<SourceLabel, number>>(SILENT);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [practice, setPractice] = useState<PracticeView>({
+    topics: [],
+    question: null,
+    questionAt: 0,
+    scoringId: null,
+    score: null,
+    scoreError: null,
+    history: null,
+  });
+  const practiceRef = useRef(practice);
+  practiceRef.current = practice;
   const clientRef = useRef<BackendClient | null>(null);
   const sourcesRef = useRef(initialSources);
 
@@ -66,6 +98,7 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
             if (s === "open") {
               // Push this window's audio-source choice, then read keys/devices.
               client.send({ type: "set_sources", sources: sourcesRef.current });
+              client.send({ type: "get_topics" });
             }
           },
           onMessage: (msg) => {
@@ -90,6 +123,34 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
                 break;
               case "warning":
                 setNotice({ kind: "warning", text: msg.message });
+                break;
+              case "topics":
+                setPractice((p) => ({ ...p, topics: msg.topics }));
+                break;
+              case "question":
+                setPractice((p) => ({
+                  ...p,
+                  question: msg,
+                  questionAt: Date.now() / 1000,
+                  score: null,
+                  scoreError: null,
+                  scoringId: null,
+                }));
+                break;
+              case "scoring":
+                break; // acknowledged; the id was set when the request was sent
+              case "score":
+                setPractice((p) =>
+                  p.scoringId === msg.request_id ? { ...p, score: msg, scoringId: null, scoreError: null } : p,
+                );
+                break;
+              case "score_error":
+                setPractice((p) =>
+                  p.scoringId === msg.request_id ? { ...p, scoreError: msg.message, scoringId: null } : p,
+                );
+                break;
+              case "history":
+                setPractice((p) => ({ ...p, history: msg }));
                 break;
             }
           },
@@ -144,6 +205,27 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
     [send],
   );
 
+  const nextQuestion = useCallback(
+    (topic: string | null, level: Level | null) => void send({ type: "next_question", topic, level }),
+    [send],
+  );
+  const scoreAnswer = useCallback(
+    (answer: string) => {
+      const q = practiceRef.current.question;
+      if (!q) return;
+      const requestId = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+      if (send({ type: "score_answer", request_id: requestId, question_id: q.id, answer })) {
+        setPractice((p) => ({ ...p, scoringId: requestId, score: null, scoreError: null }));
+      }
+    },
+    [send],
+  );
+  const loadHistory = useCallback(() => void send({ type: "get_history", limit: 50 }), [send]);
+  const deleteHistory = useCallback(
+    (id?: number) => void send(id === undefined ? { type: "delete_history" } : { type: "delete_history", id }),
+    [send],
+  );
+
   return {
     status,
     session,
@@ -159,5 +241,10 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
     saveKey,
     deleteKey,
     setSources,
+    practice,
+    nextQuestion,
+    scoreAnswer,
+    loadHistory,
+    deleteHistory,
   };
 }

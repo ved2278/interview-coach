@@ -6,7 +6,7 @@ import re
 from typing import Any, Protocol
 
 SERVICE = "io.github.ved2278.interviewcoach"
-PROVIDERS = ("deepgram", "groq")
+PROVIDERS = ("deepgram", "groq", "mistral", "anthropic")
 _KEY_RE = re.compile(r"^[A-Za-z0-9_\-.]{16,256}$")
 
 

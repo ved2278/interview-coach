@@ -6,15 +6,24 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from app.coach.history import History
 from app.config import Settings
 from app.main import CLOSE_UNAUTHORIZED, MAX_MESSAGE_BYTES, create_app
 from app.secrets import KeyStore
-from tests.fakes import KEY_A, FakeEngine, MemoryKeyring, SourceFactory, devices, speech_clip
+from tests.fakes import (
+    KEY_A,
+    FakeEngine,
+    FakeLlm,
+    MemoryKeyring,
+    SourceFactory,
+    devices,
+    speech_clip,
+)
 
 TOKEN = "t" * 32
 
 
-def build(clips=None, missing=None):
+def build(clips=None, missing=None, llm=None):
     keyring = MemoryKeyring()
     factory = SourceFactory(clips, missing)
     app = create_app(
@@ -23,6 +32,8 @@ def build(clips=None, missing=None):
         engines=[FakeEngine("deepgram", "Explain a Kubernetes pod.")],
         source_factory=factory,
         list_devices=devices,
+        llm_engines=[llm or FakeLlm("mistral")],
+        history=History(":memory:"),
     )
     return TestClient(app), keyring, factory
 
@@ -118,7 +129,13 @@ def test_config_never_returns_keys_and_manages_them():
         ws.receive_json()
         ws.send_text(json.dumps({"type": "get_config"}))
         cfg = ws.receive_json()
-        assert cfg["keys"] == {"deepgram": False, "groq": False}
+        assert cfg["keys"] == {
+            "deepgram": False,
+            "groq": False,
+            "mistral": False,
+            "anthropic": False,
+        }
+        assert [e["name"] for e in cfg["llm"]] == ["mistral"]
         assert cfg["devices"] == ["Built-in Microphone", "BlackHole 2ch"]
         assert cfg["sources"]["meeting"] == {"enabled": True, "device": "BlackHole 2ch"}
 
@@ -178,3 +195,40 @@ def test_start_fails_cleanly_without_devices_and_sources_can_change():
         ws.send_text(json.dumps({"type": "set_sources", "sources": "bad"}))
         assert recv_until(ws, "error")
     assert factory.opened == []
+
+
+def test_practice_question_score_and_history_over_websocket():
+    client, _, _ = build()
+    with client.websocket_connect(f"/ws?token={TOKEN}") as ws:
+        ws.receive_json()
+        ws.send_text(json.dumps({"type": "get_topics"}))
+        topics = recv_until(ws, "topics")
+        assert len(topics["topics"]) == 12 and topics["levels"] == ["mid", "senior"]
+        ws.send_text(json.dumps({"type": "next_question", "topic": "terraform"}))
+        q = recv_until(ws, "question")
+        assert q["topic"] == "terraform" and q["text"]
+        ws.send_text(json.dumps({"type": "set_mode", "mode": "coding"}))
+        recv_until(ws, "state")
+        ws.send_text(
+            json.dumps(
+                {
+                    "type": "score_answer",
+                    "request_id": "a1",
+                    "question_id": q["id"],
+                    "answer": "remote state with locking",
+                }
+            )
+        )
+        assert recv_until(ws, "scoring")["request_id"] == "a1"
+        score = recv_until(ws, "score")
+        assert score["request_id"] == "a1" and score["score"] == 7 and score["mode"] == "coding"
+        ws.send_text(json.dumps({"type": "get_history"}))
+        hist = recv_until(ws, "history")
+        assert hist["attempts"][0]["id"] == score["attempt_id"]
+        assert hist["stats"] == [{"topic": "terraform", "count": 1, "average": 7.0}]
+        ws.send_text(json.dumps({"type": "get_attempt", "id": score["attempt_id"]}))
+        assert recv_until(ws, "attempt")["answer"] == "remote state with locking"
+        ws.send_text(json.dumps({"type": "delete_history"}))
+        assert recv_until(ws, "history")["attempts"] == []
+        ws.send_text(json.dumps({"type": "score_answer", "request_id": "a2", "answer": ""}))
+        assert "answer first" in recv_until(ws, "error")["message"]

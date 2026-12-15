@@ -8,6 +8,7 @@ import itertools
 import numpy as np
 import uvicorn
 
+from app.coach.history import History
 from app.config import Settings
 from app.main import create_app
 from app.secrets import KeyStore
@@ -45,6 +46,32 @@ class ScriptedEngine:
         return next(LINES["meeting" if loud else "you"])
 
 
+SCORE = (
+    '{"score": 6, "covered": ["kubectl describe pod for events", "logs --previous"], '
+    '"missed": ["OOMKilled and memory limits", "kubectl debug to reproduce"], '
+    '"feedback": "Good first steps. Name the common root causes and how you confirm each.", '
+    '"model_answer": "I start with kubectl describe pod to read the events and exit code, then '
+    "kubectl logs --previous for the crashed container.\\n```bash\\nkubectl describe pod web-1\\n"
+    'kubectl logs web-1 --previous\\n```\\nIf it was OOMKilled I raise the memory limit."}'
+)
+
+
+class ScriptedLlm:
+    name = "mistral"
+
+    def __init__(self, keys):
+        self.keys = keys
+
+    def configured(self):
+        return bool(self.keys.get("mistral"))
+
+    async def complete(self, req):
+        import asyncio
+
+        await asyncio.sleep(1.0)
+        return SCORE
+
+
 def factory(label, device):
     amp = 0.35 if label == "meeting" else 0.2
     gap = 0.5 if label == "meeting" else 2.8
@@ -61,6 +88,8 @@ def main():
         engines=[ScriptedEngine(keys)],
         source_factory=factory,
         list_devices=devices,
+        llm_engines=[ScriptedLlm(keys)],
+        history=History(":memory:"),
     )
     uvicorn.run(app, host="127.0.0.1", port=settings.port, log_level="warning")
 

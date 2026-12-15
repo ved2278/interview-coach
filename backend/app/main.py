@@ -15,8 +15,14 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
 from .audio.devices import AudioUnavailable, list_input_devices
+from .coach.bank import QuestionBank
+from .coach.history import History, default_data_dir
+from .coach.service import Coach, CoachError
 from .config import Settings
 from .hub import Hub
+from .llm.base import LlmEngine
+from .llm.engines import ClaudeEngine, groq, mistral
+from .llm.router import LlmRouter
 from .pipeline import Pipeline, SourceFactory, device_source_factory
 from .secrets import InvalidKey, KeyStore
 from .session import Action, Mode, Session
@@ -49,6 +55,9 @@ class Context:
         source_factory: SourceFactory,
         http: httpx.AsyncClient,
         list_devices: Any = list_input_devices,
+        llm_engines: Sequence[LlmEngine] | None = None,
+        history: History | None = None,
+        bank: QuestionBank | None = None,
     ) -> None:
         self.session = Session()
         self.hub = Hub()
@@ -64,6 +73,19 @@ class Context:
         self.router = SttRouter(engines)
         self.pipeline = Pipeline(self.router, self.hub.broadcast, source_factory)
         self.background: set[asyncio.Task[None]] = set()
+        if llm_engines is None:
+            llm_engines = [
+                mistral(lambda: keys.get("mistral"), http),
+                groq(lambda: keys.get("groq"), http),
+                ClaudeEngine(lambda: keys.get("anthropic"), http),
+            ]
+        self.llm = LlmRouter(llm_engines)
+        self.coach = Coach(
+            bank or QuestionBank.load(),
+            self.llm,
+            history or History(default_data_dir() / "coach.db"),
+            self.hub.broadcast,
+        )
 
     def config_message(self) -> dict[str, Any]:
         try:
@@ -75,6 +97,7 @@ class Context:
             "type": "config",
             "keys": self.keys.configured(),
             "engines": self.router.status(),
+            "llm": self.llm.status(),
             "devices": devices,
             "audio_error": audio_error,
             "sources": {k: v.to_json() for k, v in self.pipeline.config.items()},
@@ -87,14 +110,27 @@ def create_app(
     engines: Sequence[SttEngine] | None = None,
     source_factory: SourceFactory = device_source_factory,
     list_devices: Any = list_input_devices,
+    llm_engines: Sequence[LlmEngine] | None = None,
+    history: History | None = None,
+    bank: QuestionBank | None = None,
 ) -> FastAPI:
     http = httpx.AsyncClient()
-    ctx = Context(keys or KeyStore(), engines, source_factory, http, list_devices)
+    ctx = Context(
+        keys or KeyStore(),
+        engines,
+        source_factory,
+        http,
+        list_devices,
+        llm_engines=llm_engines,
+        history=history,
+        bank=bank,
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         yield
         await ctx.pipeline.stop()
+        await ctx.coach.drain()
         if ctx.background:
             await asyncio.wait(set(ctx.background), timeout=5)
         await http.aclose()
@@ -213,6 +249,7 @@ async def handle_message(ctx: Context, raw: str) -> dict[str, Any]:
         except Exception:  # noqa: BLE001 - keychain refused
             return _error("Could not save the key to the macOS Keychain.")
         ctx.router.clear_cooldown(provider)
+        ctx.llm.clear_cooldown(provider)
         return ctx.config_message()
     if kind == "delete_key":
         provider = msg.get("provider")
@@ -233,4 +270,45 @@ async def handle_message(ctx: Context, raw: str) -> dict[str, Any]:
             except AudioUnavailable as exc:
                 await ctx.hub.broadcast({"type": "warning", "message": str(exc)})
         return ctx.config_message()
+    if kind in (
+        "get_topics",
+        "next_question",
+        "score_answer",
+        "get_history",
+        "get_attempt",
+        "delete_history",
+    ):
+        try:
+            return _coach(ctx, kind, msg)
+        except CoachError as exc:
+            return _error(str(exc))
     return _error(f"unknown message type: {kind!r}")
+
+
+def _coach(ctx: Context, kind: str, msg: dict[str, Any]) -> dict[str, Any]:
+    coach = ctx.coach
+    if kind == "get_topics":
+        return coach.topics_message()
+    if kind == "next_question":
+        return coach.next_question(msg.get("topic"), msg.get("level"))
+    if kind == "score_answer":
+        return coach.start_scoring(
+            msg.get("request_id"),
+            msg.get("question_id"),
+            msg.get("question"),
+            msg.get("answer"),
+            ctx.session.mode.value,
+        )
+    if kind == "get_history":
+        return coach.history_message(msg.get("limit", 50))
+    attempt_id = msg.get("id")
+    if kind == "get_attempt":
+        item = coach.history.get(attempt_id) if isinstance(attempt_id, int) else None
+        if item is None:
+            raise CoachError("attempt not found")
+        return {"type": "attempt", **item}
+    # delete_history: one attempt when id is given, otherwise everything
+    if attempt_id is not None and not isinstance(attempt_id, int):
+        raise CoachError("id must be a number")
+    coach.history.delete(attempt_id)
+    return coach.history_message()

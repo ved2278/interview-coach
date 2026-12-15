@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ControlBar } from "./components/ControlBar";
 import { ModeTabs } from "./components/ModeTabs";
-import { AnswerPane, TranscriptPane } from "./components/Panes";
+import { PracticePane } from "./components/PracticePane";
+import { TranscriptPane } from "./components/Panes";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { useBackend } from "./hooks/useBackend";
 import { onShortcut, setAlwaysOnTop, setWindowBlur } from "./lib/platform";
-import { displaySeconds, toggleAction } from "./lib/protocol";
+import { answerFromTranscript, displaySeconds, toggleAction } from "./lib/protocol";
 import { HALO_BELOW, loadSettings, paneBacking, resolveDark, saveSettings, type UiSettings } from "./lib/settings";
 
 const STATUS_TEXT: Record<string, string> = {
@@ -15,6 +16,15 @@ const STATUS_TEXT: Record<string, string> = {
   unauthorized: "Backend rejected the session token",
   unavailable: "Backend not available",
 };
+
+export function setupHint(keys: Record<string, boolean>): string | null {
+  const speech = keys.deepgram || keys.groq;
+  const ai = keys.mistral || keys.groq || keys.anthropic;
+  if (!speech && !ai) return "Add free Deepgram and Mistral keys in ⚙︎ Settings to transcribe and score answers.";
+  if (!speech) return "Add a free Deepgram or Groq key in ⚙︎ Settings to turn speech into text.";
+  if (!ai) return "Add a free Mistral or Groq key in ⚙︎ Settings to score your answers.";
+  return null;
+}
 
 export default function App() {
   const [settings, setSettings] = useState<UiSettings>(() => loadSettings());
@@ -81,6 +91,10 @@ export default function App() {
   }, [session?.capturing]);
 
   const connected = status === "open";
+  const spokenAnswer = useMemo(
+    () => answerFromTranscript(backend.lines, backend.practice.questionAt),
+    [backend.lines, backend.practice.questionAt],
+  );
 
   return (
     <div
@@ -135,9 +149,9 @@ export default function App() {
           </button>
         </p>
       )}
-      {connected && backend.config && !backend.config.keys.deepgram && !backend.config.keys.groq && (
+      {connected && backend.config && setupHint(backend.config.keys) && (
         <p className="rounded bg-blue-50 px-2 py-1 text-xs text-blue-900 dark:bg-blue-900/30 dark:text-blue-200">
-          Add a free Deepgram or Groq key in ⚙︎ Settings to turn speech into text.
+          {setupHint(backend.config.keys)}
         </p>
       )}
 
@@ -147,7 +161,16 @@ export default function App() {
         levels={backend.levels}
         onClear={backend.clearTranscript}
       />
-      <AnswerPane />
+      <PracticePane
+        practice={backend.practice}
+        connected={connected}
+        mode={session?.mode ?? "short"}
+        spokenAnswer={spokenAnswer}
+        onNext={backend.nextQuestion}
+        onScore={backend.scoreAnswer}
+        onLoadHistory={backend.loadHistory}
+        onDeleteHistory={backend.deleteHistory}
+      />
 
       <footer className="text-[10px] leading-snug text-neutral-500">
         ⌘⇧Space start/pause · ⌘⇧X stop · ⌘⇧H show/hide. This window is visible when you share

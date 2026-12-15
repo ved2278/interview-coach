@@ -13,7 +13,8 @@ export interface StateMessage {
 }
 
 export type SourceLabel = "you" | "meeting";
-export type Provider = "deepgram" | "groq";
+export type Provider = "deepgram" | "groq" | "mistral" | "anthropic";
+export const PROVIDERS: readonly Provider[] = ["deepgram", "groq", "mistral", "anthropic"];
 
 export interface SourceConfig {
   enabled: boolean;
@@ -32,6 +33,7 @@ export interface ConfigMessage {
   type: "config";
   keys: Record<Provider, boolean>;
   engines: EngineStatus[];
+  llm: EngineStatus[];
   devices: string[];
   audio_error: string | null;
   sources: SourcesConfig;
@@ -46,10 +48,73 @@ export interface TranscriptMessage {
   duration: number;
 }
 
+export type Level = "mid" | "senior";
+
+export interface Topic {
+  id: string;
+  name: string;
+  count: number;
+}
+
+export interface QuestionMessage {
+  type: "question";
+  id: string;
+  topic: string;
+  topic_name: string;
+  level: Level;
+  text: string;
+}
+
+export interface ScoreResult {
+  score: number;
+  covered: string[];
+  missed: string[];
+  feedback: string;
+  model_answer: string;
+}
+
+export interface ScoreMessage extends ScoreResult {
+  type: "score";
+  request_id: string;
+  attempt_id: number;
+  question_id: string | null;
+  question: string;
+  mode: AnswerMode;
+  engine: string;
+}
+
+export interface AttemptSummary {
+  id: number;
+  at: number;
+  topic: string;
+  question: string;
+  score: number;
+  mode: AnswerMode;
+  engine: string;
+}
+
+export interface TopicStat {
+  topic: string;
+  count: number;
+  average: number;
+}
+
+export interface HistoryMessage {
+  type: "history";
+  attempts: AttemptSummary[];
+  stats: TopicStat[];
+}
+
 export type ServerMessage =
   | StateMessage
   | ConfigMessage
   | TranscriptMessage
+  | { type: "topics"; topics: Topic[]; levels: Level[] }
+  | QuestionMessage
+  | { type: "scoring"; request_id: string }
+  | ScoreMessage
+  | { type: "score_error"; request_id: string; message: string }
+  | HistoryMessage
   | { type: "level"; source: SourceLabel; db: number }
   | { type: "stt_error"; message: string }
   | { type: "warning"; message: string }
@@ -64,9 +129,24 @@ export type ClientMessage =
   | { type: "set_key"; provider: Provider; key: string }
   | { type: "delete_key"; provider: Provider }
   | { type: "set_sources"; sources: SourcesConfig }
+  | { type: "get_topics" }
+  | { type: "next_question"; topic: string | null; level: Level | null }
+  | { type: "score_answer"; request_id: string; question_id: string | null; question?: string; answer: string }
+  | { type: "get_history"; limit?: number }
+  | { type: "delete_history"; id?: number }
   | { type: "ping" };
 
 const LABELS: readonly SourceLabel[] = ["you", "meeting"];
+const LEVELS: readonly Level[] = ["mid", "senior"];
+
+const isStr = (v: unknown): v is string => typeof v === "string";
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter(isStr) : []);
+
+function isKeys(v: unknown): v is Record<Provider, boolean> {
+  if (typeof v !== "object" || v === null) return false;
+  return PROVIDERS.every((p) => typeof (v as Record<string, unknown>)[p] === "boolean");
+}
 
 function isSourceConfig(v: unknown): v is SourceConfig {
   if (typeof v !== "object" || v === null) return false;
@@ -117,18 +197,18 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       }
       return null;
     case "config": {
-      const keys = msg.keys as Record<string, unknown> | undefined;
       const sources = msg.sources as Record<string, unknown> | undefined;
       if (
-        keys && typeof keys.deepgram === "boolean" && typeof keys.groq === "boolean" &&
+        isKeys(msg.keys) &&
         Array.isArray(msg.engines) && Array.isArray(msg.devices) &&
         msg.devices.every((d) => typeof d === "string") &&
         sources && isSourceConfig(sources.you) && isSourceConfig(sources.meeting)
       ) {
         return {
           type: "config",
-          keys: { deepgram: keys.deepgram, groq: keys.groq },
+          keys: msg.keys,
           engines: (msg.engines as EngineStatus[]).filter((e) => e && typeof e.name === "string"),
+          llm: Array.isArray(msg.llm) ? (msg.llm as EngineStatus[]).filter((e) => e && isStr(e.name)) : [],
           devices: msg.devices as string[],
           audio_error: typeof msg.audio_error === "string" ? msg.audio_error : null,
           sources: { you: sources.you, meeting: sources.meeting },
@@ -152,9 +232,83 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         };
       }
       return null;
+    case "topics":
+      if (Array.isArray(msg.topics)) {
+        return {
+          type: "topics",
+          topics: (msg.topics as Topic[]).filter((t) => t && isStr(t.id) && isStr(t.name) && isNum(t.count)),
+          levels: strList(msg.levels).filter((l): l is Level => LEVELS.includes(l as Level)),
+        };
+      }
+      return null;
+    case "question":
+      if (isStr(msg.id) && isStr(msg.topic) && isStr(msg.topic_name) && isStr(msg.text) && LEVELS.includes(msg.level as Level)) {
+        return { type: "question", id: msg.id, topic: msg.topic, topic_name: msg.topic_name, level: msg.level as Level, text: msg.text };
+      }
+      return null;
+    case "scoring":
+      return isStr(msg.request_id) ? { type: "scoring", request_id: msg.request_id } : null;
+    case "score_error":
+      return isStr(msg.request_id) && isStr(msg.message)
+        ? { type: "score_error", request_id: msg.request_id, message: msg.message }
+        : null;
+    case "score":
+      if (
+        isStr(msg.request_id) && isNum(msg.attempt_id) && isNum(msg.score) && isStr(msg.question) &&
+        isStr(msg.model_answer) && isStr(msg.engine) && MODES.includes(msg.mode as AnswerMode)
+      ) {
+        return {
+          type: "score",
+          request_id: msg.request_id,
+          attempt_id: msg.attempt_id,
+          question_id: isStr(msg.question_id) ? msg.question_id : null,
+          question: msg.question,
+          mode: msg.mode as AnswerMode,
+          engine: msg.engine,
+          score: Math.max(0, Math.min(10, Math.round(msg.score))),
+          covered: strList(msg.covered),
+          missed: strList(msg.missed),
+          feedback: isStr(msg.feedback) ? msg.feedback : "",
+          model_answer: msg.model_answer,
+        };
+      }
+      return null;
+    case "history":
+      if (Array.isArray(msg.attempts) && Array.isArray(msg.stats)) {
+        return {
+          type: "history",
+          attempts: (msg.attempts as AttemptSummary[]).filter((a) => a && isNum(a.id) && isNum(a.score) && isStr(a.question)),
+          stats: (msg.stats as TopicStat[]).filter((st) => st && isStr(st.topic) && isNum(st.count) && isNum(st.average)),
+        };
+      }
+      return null;
     default:
       return null;
   }
+}
+
+/** Split a model answer into prose and fenced code blocks for display. */
+export function splitCode(text: string): { code: boolean; text: string }[] {
+  const parts: { code: boolean; text: string }[] = [];
+  const re = /```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) parts.push({ code: false, text: text.slice(last, m.index).trim() });
+    parts.push({ code: true, text: m[1].replace(/\n$/, "") });
+    last = re.lastIndex;
+  }
+  if (last < text.length) parts.push({ code: false, text: text.slice(last).trim() });
+  return parts.filter((p) => p.text.length > 0);
+}
+
+/** The candidate's spoken answer: "You" lines that started after the question appeared. */
+export function answerFromTranscript(lines: TranscriptMessage[], sinceUnix: number): string {
+  return lines
+    .filter((l) => l.source === "you" && l.at >= sinceUnix - 1)
+    .map((l) => l.text.trim())
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** Which control buttons are valid in each state (same table as the backend). */
