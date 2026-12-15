@@ -1,4 +1,4 @@
-import type { Theme, UiSettings } from "../lib/settings";
+import { clampOpacity, MIN_OPACITY, type Theme, type UiSettings } from "../lib/settings";
 
 interface Props {
   settings: UiSettings;
@@ -8,7 +8,7 @@ interface Props {
 
 export function SettingsPanel({ settings, onChange, onClose }: Props) {
   return (
-    <div role="dialog" aria-label="Settings" className="space-y-3 rounded-lg border border-neutral-200 p-3 text-sm dark:border-neutral-700">
+    <div role="dialog" aria-label="Settings" className="ic-pane space-y-3 rounded-lg border border-neutral-200 p-3 text-sm dark:border-neutral-700">
       <label className="flex items-center justify-between gap-2">
         <span>Theme</span>
         <select
@@ -29,6 +29,28 @@ export function SettingsPanel({ settings, onChange, onClose }: Props) {
           max={20}
           value={settings.fontSize}
           onChange={(e) => onChange({ ...settings, fontSize: Number(e.target.value) })}
+        />
+      </label>
+      <label className="flex items-center justify-between gap-2">
+        <span>Transparency: {Math.round((1 - settings.opacity) * 100)}%</span>
+        <input
+          type="range"
+          aria-label="Transparency"
+          min={0}
+          max={Math.round((1 - MIN_OPACITY) * 100)}
+          step={5}
+          value={Math.round((1 - settings.opacity) * 100)}
+          onChange={(e) =>
+            onChange({ ...settings, opacity: clampOpacity(1 - Number(e.target.value) / 100) })
+          }
+        />
+      </label>
+      <label className="flex items-center justify-between gap-2">
+        <span>Blur behind window</span>
+        <input
+          type="checkbox"
+          checked={settings.blur}
+          onChange={(e) => onChange({ ...settings, blur: e.target.checked })}
         />
       </label>
       <label className="flex items-center justify-between gap-2">

@@ -6,9 +6,21 @@ export interface UiSettings {
   theme: Theme;
   fontSize: number; // px
   alwaysOnTop: boolean;
+  /** Window background opacity, 0.3 (most see-through) to 1 (solid). Controls stay solid. */
+  opacity: number;
+  /** Blur what is behind the window (macOS vibrancy) so text stays readable. */
+  blur: boolean;
 }
 
-export const DEFAULT_SETTINGS: UiSettings = { theme: "system", fontSize: 14, alwaysOnTop: true };
+export const MIN_OPACITY = 0.3;
+
+export const DEFAULT_SETTINGS: UiSettings = {
+  theme: "system",
+  fontSize: 14,
+  alwaysOnTop: true,
+  opacity: 1,
+  blur: true,
+};
 
 const KEY = "interview-coach.settings.v1";
 
@@ -23,6 +35,8 @@ export function loadSettings(storage: Pick<Storage, "getItem"> | undefined = glo
         : DEFAULT_SETTINGS.theme,
       fontSize: clampFont(Number(parsed.fontSize)),
       alwaysOnTop: typeof parsed.alwaysOnTop === "boolean" ? parsed.alwaysOnTop : DEFAULT_SETTINGS.alwaysOnTop,
+      opacity: parsed.opacity === undefined ? DEFAULT_SETTINGS.opacity : clampOpacity(Number(parsed.opacity)),
+      blur: typeof parsed.blur === "boolean" ? parsed.blur : DEFAULT_SETTINGS.blur,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -42,6 +56,25 @@ export function clampFont(n: number): number {
   return Math.min(20, Math.max(12, Math.round(n)));
 }
 
+/** Keeps the window from becoming invisible: never below MIN_OPACITY. */
+export function clampOpacity(n: number): number {
+  if (!Number.isFinite(n)) return DEFAULT_SETTINGS.opacity;
+  return Math.min(1, Math.max(MIN_OPACITY, Math.round(n * 100) / 100));
+}
+
+/** Below this opacity, text gets a soft halo so it stays readable over busy backgrounds. */
+export const HALO_BELOW = 0.75;
+
 export function resolveDark(theme: Theme, prefersDark: boolean): boolean {
   return theme === "dark" || (theme === "system" && prefersDark);
+}
+
+/**
+ * Extra backing for text panes, layered on top of the window background, so the
+ * combined coverage is halfway between the window's and fully solid.
+ * Window 1 → 0 (no change to the solid look); 0.6 → 0.5 (≈0.8 total); 0.3 → 0.5 (≈0.65 total).
+ */
+export function paneBacking(opacity: number): number {
+  if (opacity >= 1) return 0;
+  return 0.5;
 }

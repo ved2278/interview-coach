@@ -41,3 +41,15 @@ export async function onShortcut(handler: (action: ShortcutAction) => void): Pro
   const { listen } = await import("@tauri-apps/api/event");
   return listen<ShortcutAction>("shortcut", (e) => handler(e.payload));
 }
+
+/** Turns the macOS blur-behind-window effect on or off (no-op in a browser). */
+export async function setWindowBlur(on: boolean): Promise<void> {
+  if (!isTauri()) return;
+  const { getCurrentWindow, Effect, EffectState } = await import("@tauri-apps/api/window");
+  const win = getCurrentWindow();
+  if (on) {
+    await win.setEffects({ effects: [Effect.HudWindow], state: EffectState.Active });
+  } else {
+    await win.clearEffects();
+  }
+}

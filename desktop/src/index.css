@@ -3,4 +3,21 @@
 @tailwind utilities;
 
 html, body, #root { height: 100%; }
+
+/* The native window is transparent; the page paints its own background at the
+   user's chosen opacity. Buttons, tabs and inputs keep their solid colours. */
+html, body { background: transparent; }
+
+.ic-surface { background-color: rgb(255 255 255 / var(--ic-alpha, 1)); }
+.dark .ic-surface { background-color: rgb(23 23 23 / var(--ic-alpha, 1)); }
+
+/* Text-heavy areas (panes, settings) keep extra backing so reading text stays easy. */
+.ic-pane { background-color: rgb(255 255 255 / var(--ic-alpha-pane, 0)); }
+.dark .ic-pane { background-color: rgb(23 23 23 / var(--ic-alpha-pane, 0)); }
+
+/* Readability over busy desktops at low opacity: a soft halo behind text. */
+.ic-halo { text-shadow: 0 0 1px #fff, 0 0 3px #fff, 0 0 6px rgb(255 255 255 / 0.9); }
+.dark .ic-halo { text-shadow: 0 0 1px #000, 0 0 3px #000, 0 0 6px rgb(0 0 0 / 0.9); }
+/* Solid controls don't need the halo. */
+.ic-halo button, .ic-halo select, .ic-halo input, .ic-halo [role="tab"] { text-shadow: none; }
 body { -webkit-font-smoothing: antialiased; }

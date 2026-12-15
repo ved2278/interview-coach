@@ -4,9 +4,9 @@ import { ModeTabs } from "./components/ModeTabs";
 import { AnswerPane, TranscriptPane } from "./components/Panes";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { useBackend } from "./hooks/useBackend";
-import { onShortcut, setAlwaysOnTop } from "./lib/platform";
+import { onShortcut, setAlwaysOnTop, setWindowBlur } from "./lib/platform";
 import { displaySeconds, toggleAction } from "./lib/protocol";
-import { loadSettings, resolveDark, saveSettings, type UiSettings } from "./lib/settings";
+import { HALO_BELOW, loadSettings, paneBacking, resolveDark, saveSettings, type UiSettings } from "./lib/settings";
 
 const STATUS_TEXT: Record<string, string> = {
   connecting: "Connecting to backend…",
@@ -49,11 +49,17 @@ export default function App() {
     saveSettings(settings);
     document.documentElement.classList.toggle("dark", resolveDark(settings.theme, prefersDark));
     document.documentElement.style.fontSize = `${settings.fontSize}px`;
+    document.documentElement.style.setProperty("--ic-alpha", String(settings.opacity));
+    document.documentElement.style.setProperty("--ic-alpha-pane", String(paneBacking(settings.opacity)));
   }, [settings, prefersDark]);
 
   useEffect(() => {
     setAlwaysOnTop(settings.alwaysOnTop).catch(() => {});
   }, [settings.alwaysOnTop]);
+
+  useEffect(() => {
+    setWindowBlur(settings.blur).catch(() => {});
+  }, [settings.blur]);
 
   // Tick once a second only while capturing, so an idle window costs no CPU.
   useEffect(() => {
@@ -65,7 +71,11 @@ export default function App() {
   const connected = status === "open";
 
   return (
-    <div className="flex h-full flex-col gap-2 bg-white p-3 text-neutral-900 dark:bg-neutral-900 dark:text-neutral-100">
+    <div
+      className={`ic-surface flex h-full flex-col gap-2 p-3 text-neutral-900 dark:text-neutral-100 ${
+        settings.opacity < HALO_BELOW ? "ic-halo" : ""
+      }`}
+    >
       <header className="flex items-center gap-2">
         <h1 className="text-sm font-semibold">Interview Coach</h1>
         <span className="text-[11px] text-neutral-500">{STATUS_TEXT[status] ?? status}</span>

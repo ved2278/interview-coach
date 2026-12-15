@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ControlBar } from "../components/ControlBar";
 import { ModeTabs } from "../components/ModeTabs";
-import { clampFont, DEFAULT_SETTINGS, loadSettings, resolveDark } from "../lib/settings";
+import { SettingsPanel } from "../components/SettingsPanel";
+import { clampFont, clampOpacity, paneBacking, DEFAULT_SETTINGS, loadSettings, resolveDark } from "../lib/settings";
 
 function buttons() {
   return Object.fromEntries(
@@ -55,6 +56,12 @@ describe("settings", () => {
       theme: "system",
       fontSize: 20,
       alwaysOnTop: false,
+      opacity: 1,
+      blur: true,
+    });
+    expect(loadSettings({ getItem: () => '{"opacity":0.05,"blur":false}' })).toMatchObject({
+      opacity: 0.3,
+      blur: false,
     });
     expect(loadSettings({ getItem: () => { throw new Error("blocked"); } })).toEqual(DEFAULT_SETTINGS);
   });
@@ -65,5 +72,36 @@ describe("settings", () => {
     expect(resolveDark("system", true)).toBe(true);
     expect(resolveDark("light", true)).toBe(false);
     expect(resolveDark("dark", false)).toBe(true);
+  });
+});
+
+describe("transparency", () => {
+  it("defaults to a solid window, so the current look is unchanged", () => {
+    expect(DEFAULT_SETTINGS.opacity).toBe(1);
+  });
+
+  it("adds pane backing only when the window is see-through", () => {
+    expect(paneBacking(1)).toBe(0);
+    expect(paneBacking(0.6)).toBe(0.5);
+    expect(paneBacking(0.3)).toBe(0.5);
+  });
+
+  it("never lets the window become invisible", () => {
+    expect(clampOpacity(0)).toBe(0.3);
+    expect(clampOpacity(-1)).toBe(0.3);
+    expect(clampOpacity(2)).toBe(1);
+    expect(clampOpacity(0.555)).toBe(0.56);
+    expect(clampOpacity(NaN)).toBe(1);
+  });
+
+  it("slider sets opacity and blur toggle works", () => {
+    const onChange = vi.fn();
+    render(<SettingsPanel settings={DEFAULT_SETTINGS} onChange={onChange} onClose={() => {}} />);
+    const slider = screen.getByRole("slider", { name: "Transparency" });
+    expect(slider).toHaveAttribute("max", "70");
+    fireEvent.change(slider, { target: { value: "40" } });
+    expect(onChange).toHaveBeenLastCalledWith({ ...DEFAULT_SETTINGS, opacity: 0.6 });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Blur behind window" }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...DEFAULT_SETTINGS, blur: false });
   });
 });

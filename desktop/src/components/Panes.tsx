@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 function Pane({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="flex min-h-0 flex-1 flex-col rounded-lg border border-neutral-200 dark:border-neutral-700">
+    <section className="ic-pane flex min-h-0 flex-1 flex-col rounded-lg border border-neutral-200 dark:border-neutral-700">
       <h2 className="border-b border-neutral-200 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-neutral-500 dark:border-neutral-700">
         {title}
       </h2>
