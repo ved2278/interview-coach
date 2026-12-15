@@ -20,6 +20,7 @@ from .coach.history import History, default_data_dir
 from .coach.service import Coach, CoachError
 from .config import Settings
 from .hub import Hub
+from .live.assistant import LiveAssistant
 from .llm.base import LlmEngine
 from .llm.engines import ClaudeEngine, groq, mistral
 from .llm.router import LlmRouter
@@ -71,7 +72,7 @@ class Context:
                 LocalWhisperStt(),
             ]
         self.router = SttRouter(engines)
-        self.pipeline = Pipeline(self.router, self.hub.broadcast, source_factory)
+        self.pipeline = Pipeline(self.router, self._emit, source_factory, on_tick=self._tick)
         self.background: set[asyncio.Task[None]] = set()
         if llm_engines is None:
             llm_engines = [
@@ -80,12 +81,29 @@ class Context:
                 ClaudeEngine(lambda: keys.get("anthropic"), http),
             ]
         self.llm = LlmRouter(llm_engines)
+        bank = bank or QuestionBank.load()
         self.coach = Coach(
-            bank or QuestionBank.load(),
+            bank,
             self.llm,
             history or History(default_data_dir() / "coach.db"),
             self.hub.broadcast,
         )
+        self.live = LiveAssistant(
+            self.llm,
+            bank,
+            self.hub.broadcast,
+            is_busy=lambda: self.pipeline.busy("meeting"),
+            get_mode=lambda: self.session.mode.value,
+        )
+
+    async def _emit(self, msg: dict[str, Any]) -> None:
+        await self.hub.broadcast(msg)
+        if msg.get("type") == "transcript":
+            await self.live.on_transcript(msg)
+
+    async def _tick(self, force: bool) -> None:
+        if self.live.enabled:
+            await self.live.tick(force)
 
     def config_message(self) -> dict[str, Any]:
         try:
@@ -101,6 +119,7 @@ class Context:
             "devices": devices,
             "audio_error": audio_error,
             "sources": {k: v.to_json() for k, v in self.pipeline.config.items()},
+            "live_enabled": self.live.enabled,
         }
 
 
@@ -131,6 +150,7 @@ def create_app(
         yield
         await ctx.pipeline.stop()
         await ctx.coach.drain()
+        await ctx.live.drain()
         if ctx.background:
             await asyncio.wait(set(ctx.background), timeout=5)
         await http.aclose()
@@ -270,6 +290,22 @@ async def handle_message(ctx: Context, raw: str) -> dict[str, Any]:
             except AudioUnavailable as exc:
                 await ctx.hub.broadcast({"type": "warning", "message": str(exc)})
         return ctx.config_message()
+    if kind == "ask_question":
+        text = msg.get("text")
+        if not isinstance(text, str):
+            return _error("ask_question needs text")
+        try:
+            return await ctx.live.ask(text)
+        except ValueError as exc:
+            return _error(str(exc))
+    if kind == "set_live":
+        ctx.live.enabled = bool(msg.get("enabled", True))
+        if not ctx.live.enabled:
+            ctx.live.assembler.take()
+        return ctx.config_message()
+    if kind == "reset_live":
+        ctx.live.reset()
+        return {"type": "live_reset"}
     if kind in (
         "get_topics",
         "next_question",

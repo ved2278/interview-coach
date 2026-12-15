@@ -86,15 +86,21 @@ class ScriptedSource:
 class SourceFactory:
     """Records what was opened; `missing` labels raise like a missing device."""
 
-    def __init__(self, clips: dict[str, np.ndarray] | None = None, missing: set[str] | None = None):
+    def __init__(
+        self,
+        clips: dict[str, np.ndarray] | None = None,
+        missing: set[str] | None = None,
+        realtime: bool = False,
+    ):
         self.clips = clips or {}
         self.missing = missing or set()
+        self.realtime = realtime
         self.opened: list[ScriptedSource] = []
 
     def __call__(self, label: str, device: str | None):
         if label in self.missing:
             raise AudioUnavailable(f"'{device}' not found")
-        src = ScriptedSource(label, self.clips.get(label, silence(0.5)))
+        src = ScriptedSource(label, self.clips.get(label, silence(0.5)), realtime=self.realtime)
         self.opened.append(src)
         return src
 

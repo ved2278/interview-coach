@@ -1,9 +1,18 @@
 import { useEffect, useState } from "react";
 import type { PracticeView } from "../hooks/useBackend";
-import { clockTime, splitCode, type AnswerMode, type Level, type ScoreMessage } from "../lib/protocol";
+import {
+  clockTime,
+  splitCode,
+  type AnswerMode,
+  type Level,
+  type LiveCard,
+  type ScoreMessage,
+} from "../lib/protocol";
 
 interface Props {
   practice: PracticeView;
+  /** Interviewer questions detected live, newest first. */
+  live?: LiveCard[];
   connected: boolean;
   mode: AnswerMode;
   /** Live "You" transcript since the question appeared. */
@@ -52,23 +61,75 @@ function ScoreCard({ score }: { score: ScoreMessage }) {
       )}
       <div>
         <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Model answer</h4>
-        <div className="space-y-2">
-          {splitCode(score.model_answer).map((part, i) =>
-            part.code ? (
-              <pre
-                key={i}
-                className="overflow-x-auto rounded bg-neutral-900 p-2 font-mono text-xs text-neutral-100 dark:bg-black"
-              >
-                {part.text}
-              </pre>
-            ) : (
-              <p key={i} className="whitespace-pre-wrap">
-                {part.text}
-              </p>
-            ),
-          )}
-        </div>
+        <Example text={score.model_answer} />
       </div>
+    </div>
+  );
+}
+
+function Example({ text }: { text: string }) {
+  return (
+    <div className="space-y-2">
+      {splitCode(text).map((part, i) =>
+        part.code ? (
+          <pre
+            key={i}
+            className="overflow-x-auto rounded bg-neutral-900 p-2 font-mono text-xs text-neutral-100 dark:bg-black"
+          >
+            {part.text}
+          </pre>
+        ) : (
+          <p key={i} className="whitespace-pre-wrap">
+            {part.text}
+          </p>
+        ),
+      )}
+    </div>
+  );
+}
+
+function LiveAnswer({ card }: { card: LiveCard }) {
+  return (
+    <div className="space-y-2 text-sm" aria-label="Live answer">
+      <div className="rounded-md bg-blue-50 p-2 dark:bg-blue-900/30">
+        <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+          Interviewer asked · {clockTime(card.at)}
+        </div>
+        <p className="font-medium">{card.question}</p>
+      </div>
+      {card.status === "answering" && <p className="text-xs text-neutral-500">Generating answer…</p>}
+      {card.status === "error" && (
+        <p role="alert" className="rounded bg-red-100 px-2 py-1 text-xs text-red-900 dark:bg-red-900/40 dark:text-red-200">
+          {card.error}
+        </p>
+      )}
+      {card.status === "ready" && (
+        <>
+          <div>
+            <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Answer</h4>
+            <p className="whitespace-pre-wrap">{card.answer}</p>
+          </div>
+          {card.key_points && card.key_points.length > 0 && (
+            <div>
+              <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Key points</h4>
+              <ul aria-label="Key points" className="space-y-0.5">
+                {card.key_points.map((k) => (
+                  <li key={k} className="text-emerald-700 dark:text-emerald-300">
+                    ✓ {k}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {card.example && (
+            <div>
+              <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Example</h4>
+              <Example text={card.example} />
+            </div>
+          )}
+          <p className="text-[11px] text-neutral-500">answered by {card.engine}</p>
+        </>
+      )}
     </div>
   );
 }
@@ -152,6 +213,7 @@ function History({
 
 export function PracticePane({
   practice,
+  live = [],
   connected,
   mode,
   spokenAnswer,
@@ -179,6 +241,14 @@ export function PracticePane({
   }, [spokenAnswer, edited]);
 
   const scoring = practice.scoringId !== null;
+  // A question detected live takes over the pane until the user asks for a new practice question.
+  const latestLive = live[0];
+  const showLive = !!latestLive && (!q || latestLive.at > practice.questionAt);
+
+  // A newly detected question replaces the history view too.
+  useEffect(() => {
+    if (latestLive) setShowHistory(false);
+  }, [latestLive?.id]);
   const select = "rounded border border-neutral-300 bg-transparent px-1 py-0.5 text-xs dark:border-neutral-600";
 
   return (
@@ -225,6 +295,23 @@ export function PracticePane({
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-2">
         {showHistory ? (
           <History practice={practice} onDelete={onDeleteHistory} />
+        ) : showLive ? (
+          <>
+            <LiveAnswer card={latestLive} />
+            {live.length > 1 && (
+              <div className="space-y-1 border-t border-neutral-200 pt-2 dark:border-neutral-700">
+                <h4 className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Earlier questions</h4>
+                {live.slice(1).map((c) => (
+                  <details key={c.id} className="text-sm">
+                    <summary className="cursor-pointer">{c.question}</summary>
+                    <div className="mt-1">
+                      <LiveAnswer card={c} />
+                    </div>
+                  </details>
+                ))}
+              </div>
+            )}
+          </>
         ) : !q ? (
           <p className="text-sm text-neutral-400">
             Pick a topic and press New question. Press Start to answer out loud (your words appear in the

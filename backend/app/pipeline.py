@@ -22,6 +22,7 @@ from .stt.base import SttError
 from .stt.router import SttRouter
 
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
+Tick = Callable[[bool], Awaitable[None]]
 SourceFactory = Callable[[str, str | None], AudioSource]
 
 LABELS = ("you", "meeting")
@@ -61,6 +62,7 @@ class Pipeline:
         clock: Callable[[], float] = time.time,
         level_interval: float = 0.25,
         max_parallel: int = 2,
+        on_tick: Tick | None = None,
     ) -> None:
         self.router = router
         self._emit = emit
@@ -82,10 +84,17 @@ class Pipeline:
         self._last_error: dict[str, float] = {}
         self._t0 = 0.0
         self.dropped_chunks = 0
+        self._on_tick = on_tick
+        self._in_flight: dict[str, int] = {}
 
     @property
     def running(self) -> bool:
         return bool(self._sources)
+
+    def busy(self, label: str) -> bool:
+        """Is this source mid-sentence or still being transcribed?"""
+        vad = self._vads.get(label)
+        return bool(vad is not None and vad.in_speech) or self._in_flight.get(label, 0) > 0
 
     def set_sources(self, cfg: dict[str, Any]) -> None:
         for label in LABELS:
@@ -149,6 +158,8 @@ class Pipeline:
                 continue
             for seg in vad.process(chunk):
                 self._spawn(label, seg, tasks)
+            if self._on_tick is not None:
+                await self._on_tick(False)
 
     async def _maybe_level(self, label: str, chunk: np.ndarray) -> None:
         now = self._clock()
@@ -157,9 +168,14 @@ class Pipeline:
             await self._emit({"type": "level", "source": label, "db": round(rms_dbfs(chunk), 1)})
 
     def _spawn(self, label: str, seg: Segment, tasks: set[asyncio.Task[None]]) -> None:
+        self._in_flight[label] = self._in_flight.get(label, 0) + 1
         task = asyncio.create_task(self._transcribe(label, seg))
         tasks.add(task)
         task.add_done_callback(tasks.discard)
+        task.add_done_callback(lambda _t: self._done(label))
+
+    def _done(self, label: str) -> None:
+        self._in_flight[label] = max(0, self._in_flight.get(label, 0) - 1)
 
     async def _transcribe(self, label: str, seg: Segment) -> None:
         async with self._sem:
@@ -213,6 +229,8 @@ class Pipeline:
                 await asyncio.wait(set(tasks), timeout=FLUSH_TIMEOUT_S)
             for label in LABELS:
                 await self._emit({"type": "level", "source": label, "db": -120.0})
+            if self._on_tick is not None:
+                await self._on_tick(True)  # flush a question the interviewer just finished
 
         return drain
 

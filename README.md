@@ -21,7 +21,7 @@ A lightweight macOS desktop app for **DevOps / SRE interview practice**, built t
 | 2. Audio + STT | Mic + BlackHole capture, voice detection, Deepgram / Groq / whisper.cpp, live transcript, Keychain keys | **Done** |
 | 3. Practice coach | 96-question bank (12 topics), spoken-answer scoring, model answers, history | **Done** |
 | 4. Screen solver | Region capture, Apple Vision OCR, coding answers | Planned |
-| 5. Live copilot | Question detection, 3 answer modes, history, Keychain keys | Planned |
+| 5. Live copilot | Interviewer question detection from meeting audio, automatic answers in the existing pane | **Done** |
 | 6. Package + release | Bundled backend, .dmg via GitHub Actions, GitHub Release | Planned |
 
 ## Requirements (tested target)
@@ -82,6 +82,17 @@ delete single attempts or everything. History is a local SQLite file
 AI engines, tried in order: **Mistral** (free Experiment plan, turn off data training in
 Admin → Privacy), **Groq** (free daily limit), **Claude** (optional, paid). Questions live in
 `backend/app/knowledge/questions/*.json`: add your own in the same format.
+
+## Live answers
+
+While **Start** is on, the app listens to the meeting audio (BlackHole). When the interviewer
+finishes a question (a sentence ending in `?`, or one starting with words like *how, what,
+explain, tell me about*, followed by about a second of quiet), it appears at once in the lower
+pane, followed a few seconds later by a short spoken-style answer, key points and, for
+technical questions, a practical example. Small talk ("can you hear me?") and repeats are
+skipped. The Short / Detailed / Coding switch sets the answer length. Earlier questions stay
+below the newest one; **New question** returns the pane to practice. The window itself (size,
+position, transparency, always-on-top, screen-share visibility) is unchanged.
 
 ## Tests
 

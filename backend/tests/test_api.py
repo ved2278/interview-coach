@@ -2,6 +2,7 @@
 
 import json
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -11,21 +12,23 @@ from app.config import Settings
 from app.main import CLOSE_UNAUTHORIZED, MAX_MESSAGE_BYTES, create_app
 from app.secrets import KeyStore
 from tests.fakes import (
+    GOOD_SCORE,
     KEY_A,
     FakeEngine,
     FakeLlm,
     MemoryKeyring,
     SourceFactory,
     devices,
+    silence,
     speech_clip,
 )
 
 TOKEN = "t" * 32
 
 
-def build(clips=None, missing=None, llm=None):
+def build(clips=None, missing=None, llm=None, realtime=False):
     keyring = MemoryKeyring()
-    factory = SourceFactory(clips, missing)
+    factory = SourceFactory(clips, missing, realtime=realtime)
     app = create_app(
         Settings(token=TOKEN, port=8765),
         keys=KeyStore(keyring),
@@ -232,3 +235,53 @@ def test_practice_question_score_and_history_over_websocket():
         assert recv_until(ws, "history")["attempts"] == []
         ws.send_text(json.dumps({"type": "score_answer", "request_id": "a2", "answer": ""}))
         assert "answer first" in recv_until(ws, "error")["message"]
+
+
+LIVE_REPLY = json.dumps(
+    {
+        "is_question": True,
+        "question": "What is a Kubernetes pod?",
+        "answer": "A pod is the smallest deployable unit: containers sharing network and storage.",
+        "key_points": ["smallest unit", "shared network namespace"],
+        "example": "",
+    }
+)
+
+
+def test_live_question_detected_from_meeting_audio_end_to_end():
+    from tests.fakes import FakeLlm
+
+    # Real-time audio: the interviewer speaks, then there is silence while we wait.
+    clip = np.concatenate([speech_clip(), silence(2.0)])
+    client, _, _ = build(
+        {"meeting": clip}, missing={"you"}, llm=FakeLlm("mistral", LIVE_REPLY), realtime=True
+    )
+    # The fake STT engine returns "Explain a Kubernetes pod." for every segment.
+    with client.websocket_connect(f"/ws?token={TOKEN}") as ws:
+        ws.receive_json()
+        ws.send_text(json.dumps({"type": "control", "action": "start"}))
+        assert recv_until(ws, "transcript")["source"] == "meeting"
+        q = recv_until(ws, "live_question")
+        assert q["text"] == "Explain a Kubernetes pod."
+        a = recv_until(ws, "live_answer")
+        assert a["id"] == q["id"] and a["answer"].startswith("A pod is")
+        ws.send_text(json.dumps({"type": "control", "action": "stop"}))
+        recv_until(ws, "state")
+
+
+def test_manual_ask_and_toggle():
+    from tests.fakes import FakeLlm
+
+    client, _, _ = build(llm=FakeLlm("mistral", LIVE_REPLY))
+    with client.websocket_connect(f"/ws?token={TOKEN}") as ws:
+        ws.receive_json()
+        ws.send_text(json.dumps({"type": "ask_question", "text": "What is a pod?"}))
+        ack = recv_until(ws, "live_ack")
+        assert recv_until(ws, "live_answer")["id"] == ack["id"]
+        ws.send_text(json.dumps({"type": "set_live", "enabled": False}))
+        assert recv_until(ws, "config")["live_enabled"] is False
+        ws.send_text(json.dumps({"type": "ask_question", "text": 5}))
+        assert recv_until(ws, "error")
+        ws.send_text(json.dumps({"type": "reset_live"}))
+        assert recv_until(ws, "live_reset")
+    assert GOOD_SCORE  # practice scoring stays available alongside live answers

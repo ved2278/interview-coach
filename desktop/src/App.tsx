@@ -163,6 +163,7 @@ export default function App() {
       />
       <PracticePane
         practice={backend.practice}
+        live={backend.live}
         connected={connected}
         mode={session?.mode ?? "short"}
         spokenAnswer={spokenAnswer}

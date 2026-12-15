@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BackendClient, type ConnectionStatus } from "../lib/client";
 import { getBackendEndpoint, setCaptureIndicator } from "../lib/platform";
+import { applyLive } from "../lib/protocol";
 import type {
   AnswerMode,
   ConfigMessage,
   HistoryMessage,
   Level,
+  LiveCard,
   QuestionMessage,
   ScoreMessage,
   Topic,
@@ -51,6 +53,8 @@ export interface BackendView {
   deleteKey: (provider: Provider) => void;
   setSources: (sources: SourcesConfig) => void;
   practice: PracticeView;
+  /** Interviewer questions detected in meeting audio, newest first. */
+  live: LiveCard[];
   nextQuestion: (topic: string | null, level: Level | null) => void;
   scoreAnswer: (answer: string) => void;
   loadHistory: () => void;
@@ -82,6 +86,7 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
     scoreError: null,
     history: null,
   });
+  const [live, setLive] = useState<LiveCard[]>([]);
   const practiceRef = useRef(practice);
   practiceRef.current = practice;
   const clientRef = useRef<BackendClient | null>(null);
@@ -123,6 +128,12 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
                 break;
               case "warning":
                 setNotice({ kind: "warning", text: msg.message });
+                break;
+              case "live_question":
+              case "live_answer":
+              case "live_error":
+              case "live_dismissed":
+                setLive((cards) => applyLive(cards, msg));
                 break;
               case "topics":
                 setPractice((p) => ({ ...p, topics: msg.topics }));
@@ -242,6 +253,7 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
     deleteKey,
     setSources,
     practice,
+    live,
     nextQuestion,
     scoreAnswer,
     loadHistory,

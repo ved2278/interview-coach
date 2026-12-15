@@ -82,6 +82,21 @@ devices immediately; speech already captured still finishes.
 The answer mode is the session's Short / Detailed / Coding setting. A question unknown to the bank
 can be scored by sending `question` (text) instead of `question_id`.
 
+## Live copilot messages
+
+Meeting-audio transcripts are checked for interviewer questions automatically (on by default).
+
+| Client → server | Reply |
+| --- | --- |
+| `{"type":"ask_question","text":"…"}` | `{"type":"live_ack","id"}`, then the events below |
+| `{"type":"set_live","enabled":false}` | `config` (with `live_enabled`) |
+| `{"type":"reset_live"}` | `{"type":"live_reset"}` (forgets the conversation context) |
+
+Server events: `{"type":"live_question","id","text","at","manual"}` as soon as a question is
+detected; then `{"type":"live_answer","id","question","answer","key_points":[…],"example","engine","mode"}`,
+`{"type":"live_error","id","message"}`, or `{"type":"live_dismissed","id"}` (the model judged it
+was not a question).
+
 ### Transitions
 
 | From | start | pause | resume | stop |

@@ -69,7 +69,20 @@ class ScriptedLlm:
         import asyncio
 
         await asyncio.sleep(1.0)
+        if "is_question" in req.system:  # live copilot request
+            q = req.user.split("question:\n")[-1].splitlines()[0]
+            return LIVE.replace("QUESTION", q.replace('"', "'"))
         return SCORE
+
+
+LIVE = (
+    '{"is_question": true, "question": "QUESTION", '
+    '"answer": "I keep the old node pool until the new one is healthy. If the upgrade fails, '
+    'I cordon and drain the new pool and scale the old pool back up, so traffic moves back.", '
+    '"key_points": ["Blue-green node pools", "cordon and drain", "PodDisruptionBudgets"], '
+    '"example": "```bash\\naz aks nodepool scale -g rg -n old --cluster-name aks --node-count 3\\n'
+    'kubectl drain aks-new-1 --ignore-daemonsets\\n```"}'
+)
 
 
 def factory(label, device):

@@ -105,8 +105,35 @@ export interface HistoryMessage {
   stats: TopicStat[];
 }
 
+/** One interviewer question detected in the meeting audio, and its answer once ready. */
+export interface LiveCard {
+  id: number;
+  question: string;
+  at: number; // unix seconds when detected
+  status: "answering" | "ready" | "error";
+  answer?: string;
+  key_points?: string[];
+  example?: string;
+  engine?: string;
+  error?: string;
+}
+
+export interface LiveAnswerMessage {
+  type: "live_answer";
+  id: number;
+  question: string;
+  answer: string;
+  key_points: string[];
+  example: string;
+  engine: string;
+}
+
 export type ServerMessage =
   | StateMessage
+  | { type: "live_question"; id: number; text: string; at: number }
+  | LiveAnswerMessage
+  | { type: "live_error"; id: number; message: string }
+  | { type: "live_dismissed"; id: number }
   | ConfigMessage
   | TranscriptMessage
   | { type: "topics"; topics: Topic[]; levels: Level[] }
@@ -232,6 +259,27 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         };
       }
       return null;
+    case "live_question":
+      return isNum(msg.id) && isStr(msg.text) && isNum(msg.at)
+        ? { type: "live_question", id: msg.id, text: msg.text, at: msg.at }
+        : null;
+    case "live_answer":
+      if (isNum(msg.id) && isStr(msg.question) && isStr(msg.answer) && isStr(msg.engine)) {
+        return {
+          type: "live_answer",
+          id: msg.id,
+          question: msg.question,
+          answer: msg.answer,
+          key_points: strList(msg.key_points),
+          example: isStr(msg.example) ? msg.example : "",
+          engine: msg.engine,
+        };
+      }
+      return null;
+    case "live_error":
+      return isNum(msg.id) && isStr(msg.message) ? { type: "live_error", id: msg.id, message: msg.message } : null;
+    case "live_dismissed":
+      return isNum(msg.id) ? { type: "live_dismissed", id: msg.id } : null;
     case "topics":
       if (Array.isArray(msg.topics)) {
         return {
@@ -367,4 +415,38 @@ export function clockTime(unixSeconds: number): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(
     d.getSeconds(),
   ).padStart(2, "0")}`;
+}
+
+export const MAX_LIVE_CARDS = 10;
+
+/** Apply one live message to the card list (newest first). */
+export function applyLive(cards: LiveCard[], msg: ServerMessage): LiveCard[] {
+  switch (msg.type) {
+    case "live_question":
+      if (cards.some((c) => c.id === msg.id)) return cards;
+      return [{ id: msg.id, question: msg.text, at: msg.at, status: "answering" as const }, ...cards].slice(
+        0,
+        MAX_LIVE_CARDS,
+      );
+    case "live_answer":
+      return cards.map((c) =>
+        c.id === msg.id
+          ? {
+              ...c,
+              status: "ready" as const,
+              question: msg.question || c.question,
+              answer: msg.answer,
+              key_points: msg.key_points,
+              example: msg.example,
+              engine: msg.engine,
+            }
+          : c,
+      );
+    case "live_error":
+      return cards.map((c) => (c.id === msg.id ? { ...c, status: "error" as const, error: msg.message } : c));
+    case "live_dismissed":
+      return cards.filter((c) => c.id !== msg.id);
+    default:
+      return cards;
+  }
 }
