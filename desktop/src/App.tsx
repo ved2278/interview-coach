@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ChatView } from "./components/ChatView";
 import { ControlBar } from "./components/ControlBar";
 import { ModeTabs } from "./components/ModeTabs";
-import { PracticePane } from "./components/PracticePane";
-import { TranscriptPane } from "./components/Panes";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { useBackend } from "./hooks/useBackend";
 import { onShortcut, setAlwaysOnTop, setWindowBlur } from "./lib/platform";
-import { answerFromTranscript, displaySeconds, toggleAction } from "./lib/protocol";
+import { displaySeconds, liveCaption, toggleAction } from "./lib/protocol";
 import { HALO_BELOW, loadSettings, paneBacking, resolveDark, saveSettings, type UiSettings } from "./lib/settings";
 
 const STATUS_TEXT: Record<string, string> = {
@@ -20,9 +19,9 @@ const STATUS_TEXT: Record<string, string> = {
 export function setupHint(keys: Record<string, boolean>): string | null {
   const speech = keys.deepgram || keys.groq;
   const ai = keys.mistral || keys.groq || keys.anthropic;
-  if (!speech && !ai) return "Add free Deepgram and Mistral keys in ⚙︎ Settings to transcribe and score answers.";
+  if (!speech && !ai) return "Add free Deepgram and Mistral keys in ⚙︎ Settings to hear questions and answer them.";
   if (!speech) return "Add a free Deepgram or Groq key in ⚙︎ Settings to turn speech into text.";
-  if (!ai) return "Add a free Mistral or Groq key in ⚙︎ Settings to score your answers.";
+  if (!ai) return "Add a free Mistral or Groq key in ⚙︎ Settings to get AI answers.";
   return null;
 }
 
@@ -94,10 +93,7 @@ export default function App() {
   }, [session?.capturing]);
 
   const connected = status === "open";
-  const spokenAnswer = useMemo(
-    () => answerFromTranscript(backend.lines, backend.practice.questionAt),
-    [backend.lines, backend.practice.questionAt],
-  );
+  const capturing = session?.capturing ?? false;
 
   return (
     <div
@@ -158,24 +154,17 @@ export default function App() {
         </p>
       )}
 
-      <TranscriptPane
-        lines={backend.lines}
-        capturing={session?.capturing ?? false}
-        levels={backend.levels}
-        onClear={backend.clearTranscript}
-      />
-      <PracticePane
-        practice={backend.practice}
-        live={backend.live}
+      <ChatView
+        messages={backend.chat}
         connected={connected}
-        mode={session?.mode ?? "short"}
-        spokenAnswer={spokenAnswer}
-        onNext={backend.nextQuestion}
-        onScore={backend.scoreAnswer}
-        onLoadHistory={backend.loadHistory}
-        onDeleteHistory={backend.deleteHistory}
-        onAnalyzeScreen={backend.analyzeScreen}
+        capturing={capturing}
+        levels={backend.levels}
+        caption={capturing ? liveCaption(backend.lines, Date.now() / 1000) : ""}
         analyzing={backend.analyzing}
+        onSend={backend.sendChat}
+        onStop={backend.stopAnswer}
+        onClear={backend.clearChat}
+        onAnalyzeScreen={backend.analyzeScreen}
       />
 
       <footer className="text-[10px] leading-snug text-neutral-500">

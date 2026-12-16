@@ -145,8 +145,41 @@ export interface LiveAnswerMessage {
   solution?: CodeSolution;
 }
 
+export type ChatRole = "interviewer" | "user" | "assistant" | "screen";
+export type ChatStatus = "streaming" | "done" | "stopped" | "error";
+
+/** One message in the interview conversation. */
+export interface ChatMessage {
+  id: number;
+  role: ChatRole;
+  text: string;
+  at: number; // unix seconds
+  reply_to?: number;
+  status?: ChatStatus;
+  engine?: string;
+  ms?: number;
+  error?: string;
+  title?: string;
+  solution?: CodeSolution;
+}
+
 export type ServerMessage =
   | StateMessage
+  | ({ type: "chat_message" } & ChatMessage)
+  | { type: "chat_delta"; id: number; text: string }
+  | {
+      type: "chat_done";
+      id: number;
+      text: string;
+      status: ChatStatus;
+      engine: string;
+      ms: number;
+      solution?: CodeSolution;
+      title?: string;
+    }
+  | { type: "chat_error"; id: number; message: string; text: string }
+  | { type: "chat_cleared" }
+  | { type: "chat_history"; messages: ChatMessage[] }
   | { type: "live_question"; id: number; text: string; at: number; source?: "meeting" | "screen" }
   | LiveAnswerMessage
   | { type: "live_error"; id: number; message: string }
@@ -172,6 +205,10 @@ export type ClientMessage =
   | { type: "control"; action: ControlAction }
   | { type: "solve_screen" }
   | { type: "analyze_screen" }
+  | { type: "chat_send"; text: string }
+  | { type: "chat_stop"; id: number }
+  | { type: "chat_clear" }
+  | { type: "chat_history" }
   | { type: "set_mode"; mode: AnswerMode }
   | { type: "get_state" }
   | { type: "get_config" }
@@ -310,6 +347,40 @@ export function parseServerMessage(raw: string): ServerMessage | null {
     case "screen_done":
     case "screen_cancelled":
       return { type: msg.type };
+    case "chat_message": {
+      const m = parseChatMessage(msg);
+      return m ? { type: "chat_message", ...m } : null;
+    }
+    case "chat_delta":
+      return isNum(msg.id) && isStr(msg.text) ? { type: "chat_delta", id: msg.id, text: msg.text } : null;
+    case "chat_done":
+      if (isNum(msg.id) && isStr(msg.text) && isStatus(msg.status)) {
+        const solution = parseSolution(msg.solution);
+        return {
+          type: "chat_done",
+          id: msg.id,
+          text: msg.text,
+          status: msg.status,
+          engine: isStr(msg.engine) ? msg.engine : "",
+          ms: isNum(msg.ms) ? msg.ms : 0,
+          ...(solution ? { solution } : {}),
+          ...(isStr(msg.title) ? { title: msg.title } : {}),
+        };
+      }
+      return null;
+    case "chat_error":
+      return isNum(msg.id) && isStr(msg.message)
+        ? { type: "chat_error", id: msg.id, message: msg.message, text: isStr(msg.text) ? msg.text : "" }
+        : null;
+    case "chat_cleared":
+      return { type: "chat_cleared" };
+    case "chat_history":
+      return Array.isArray(msg.messages)
+        ? {
+            type: "chat_history",
+            messages: msg.messages.map(parseChatMessage).filter((m): m is ChatMessage => m !== null),
+          }
+        : null;
     case "live_error":
       return isNum(msg.id) && isStr(msg.message) ? { type: "live_error", id: msg.id, message: msg.message } : null;
     case "live_dismissed":
@@ -511,4 +582,73 @@ export function parseSolution(raw: unknown): CodeSolution | undefined {
     edge_cases: strList(r.edge_cases),
   };
   return sol.code || sol.steps.length || sol.problem ? sol : undefined;
+}
+
+const ROLES: readonly ChatRole[] = ["interviewer", "user", "assistant", "screen"];
+const STATUSES: readonly ChatStatus[] = ["streaming", "done", "stopped", "error"];
+const isStatus = (v: unknown): v is ChatStatus => STATUSES.includes(v as ChatStatus);
+
+/** Validates one chat message from the backend (also used for history). */
+export function parseChatMessage(raw: unknown): ChatMessage | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (!isNum(r.id) || !isStr(r.text) || !isNum(r.at) || !ROLES.includes(r.role as ChatRole)) return null;
+  const m: ChatMessage = { id: r.id, role: r.role as ChatRole, text: r.text, at: r.at };
+  if (isNum(r.reply_to)) m.reply_to = r.reply_to;
+  if (isStatus(r.status)) m.status = r.status;
+  if (isStr(r.engine) && r.engine) m.engine = r.engine;
+  if (isStr(r.error)) m.error = r.error;
+  if (isStr(r.title)) m.title = r.title;
+  const solution = parseSolution(r.solution);
+  if (solution) m.solution = solution;
+  return m;
+}
+
+export const MAX_CHAT_MESSAGES = 400;
+
+/** Apply one chat event to the conversation (oldest first). */
+export function applyChat(messages: ChatMessage[], msg: ServerMessage): ChatMessage[] {
+  const patch = (id: number, f: (m: ChatMessage) => ChatMessage) =>
+    messages.map((m) => (m.id === id ? f(m) : m));
+  switch (msg.type) {
+    case "chat_message": {
+      if (messages.some((m) => m.id === msg.id)) return messages;
+      const { type: _type, ...m } = msg;
+      return [...messages, m].slice(-MAX_CHAT_MESSAGES);
+    }
+    case "chat_delta":
+      return patch(msg.id, (m) => ({ ...m, text: m.text + msg.text }));
+    case "chat_done": {
+      let out = patch(msg.id, (m) => ({
+        ...m,
+        text: msg.text,
+        status: msg.status,
+        engine: msg.engine,
+        ms: msg.ms,
+        ...(msg.solution ? { solution: msg.solution } : {}),
+      }));
+      if (msg.title) {
+        const answer = out.find((m) => m.id === msg.id);
+        if (answer?.reply_to !== undefined) out = out.map((m) => (m.id === answer.reply_to ? { ...m, title: msg.title } : m));
+      }
+      return out;
+    }
+    case "chat_error":
+      return patch(msg.id, (m) => ({ ...m, status: "error", error: msg.message, text: msg.text || m.text }));
+    case "chat_cleared":
+      return [];
+    case "chat_history":
+      return msg.messages.slice(-MAX_CHAT_MESSAGES);
+    default:
+      return messages;
+  }
+}
+
+/** The newest meeting sentence heard in the last few seconds, for the live caption. */
+export function liveCaption(lines: TranscriptMessage[], nowUnix: number, maxAgeS = 12): string {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i];
+    if (l.source === "meeting") return nowUnix - l.at <= maxAgeS ? l.text : "";
+  }
+  return "";
 }

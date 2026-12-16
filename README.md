@@ -21,7 +21,7 @@ A lightweight macOS desktop app for **DevOps / SRE interview practice**, built t
 | 2. Audio + STT | Mic + BlackHole capture, voice detection, Deepgram / Groq / whisper.cpp, live transcript, Keychain keys | **Done** |
 | 3. Practice coach | 96-question bank (12 topics), spoken-answer scoring, model answers, history | **Done** |
 | 4. Screen solver | ⌘⇧2 region capture, on-device Apple Vision OCR, coding answers in the existing pane | **Done** |
-| 5. Live copilot | Interviewer question detection from meeting audio, automatic answers in the existing pane | **Done** |
+| 5. Live copilot | Interviewer question detection, single chat screen, streaming answers, typed follow-ups | **Done** |
 | 6. Package + release | Bundled backend, .dmg via GitHub Actions, GitHub Release | Planned |
 
 ## Requirements (tested target)
@@ -84,20 +84,29 @@ AI engines, tried in order: **Mistral** (free Experiment plan, turn off data tra
 Admin → Privacy), **Groq** (free daily limit), **Claude** (optional, paid). Questions live in
 `backend/app/knowledge/questions/*.json`: add your own in the same format.
 
-## Live answers
+## Interview chat
 
-While **Start** is on, the app listens to the meeting audio (BlackHole). When the interviewer
-finishes a question (a sentence ending in `?`, or one starting with words like *how, what,
-explain, tell me about*, followed by about a second of quiet), it appears at once in the lower
-pane, followed a few seconds later by a short spoken-style answer, key points and, for
-technical questions, a practical example. Small talk ("can you hear me?") and repeats are
-skipped. The Short / Detailed / Coding switch sets the answer length. Earlier questions stay
-below the newest one; **New question** returns the pane to practice. The window itself (size,
-position, transparency, always-on-top, screen-share visibility) is unchanged.
+The window is one ChatGPT-style conversation. Press **Start Interview** and the app listens to
+the meeting audio (BlackHole). When the interviewer finishes a question (a sentence ending in
+`?`, or one starting with words like *how, what, explain, tell me about*, followed by about a
+second of quiet), it is posted in the chat at once and the answer streams in below it, word by
+word, as Markdown with key points and code blocks. Small talk and repeats within 90 seconds are
+skipped; a one-line live caption above the input shows what is being heard.
+
+Type in the box at the bottom (Enter sends, Shift+Enter adds a line) to ask anything the
+detection missed, or to follow up on the last answer ("shorter", "add a Terraform example",
+"now in Java"): spoken, typed and on-screen questions share one history. **Stop** ends an
+answer early, **Copy** copies it, **Clear** starts a new conversation. The Short / Detailed /
+Coding switch sets the answer length. If a provider fails before the first word, the next one
+(Mistral, then Groq, then Claude) answers instead.
+
+The window itself (size, position, transparency, always-on-top, screen-share visibility) is
+unchanged. The practice coach moves into the chat in a later milestone; until then its history
+and scoring stay in the backend.
 
 ## Screen solver
 
-**Analyze Screen** (button in the lower pane, next to History): click it while a coding problem
+**Analyze Screen** (button beside the chat input): click it while a coding problem
 is open in another window (browser, editor, PDF). The app captures that window (the one you were
 just using; never Interview Coach itself) and reads its text on your Mac with Apple Vision. The
 screenshot is shrunk and sent with the text to a vision-capable AI, then deleted from disk at once.

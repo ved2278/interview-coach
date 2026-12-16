@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BackendClient, type ConnectionStatus } from "../lib/client";
 import { getBackendEndpoint, setCaptureIndicator } from "../lib/platform";
-import { applyLive } from "../lib/protocol";
+import { applyChat, applyLive } from "../lib/protocol";
 import type {
   AnswerMode,
   ConfigMessage,
   HistoryMessage,
   Level,
   LiveCard,
+  ChatMessage,
   QuestionMessage,
   ScoreMessage,
   Topic,
@@ -65,6 +66,11 @@ export interface BackendView {
   analyzeScreen: () => void;
   /** A screen capture/analysis is in progress. */
   analyzing: boolean;
+  /** The interview conversation, oldest first. */
+  chat: ChatMessage[];
+  sendChat: (text: string) => void;
+  stopAnswer: (answerId: number) => void;
+  clearChat: () => void;
 }
 
 /** Keep the newest MAX_LINES, ordered by when the speech started. */
@@ -94,6 +100,7 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
   });
   const [live, setLive] = useState<LiveCard[]>([]);
   const [analyzing, setAnalyzing] = useState(false);
+  const [chat, setChat] = useState<ChatMessage[]>([]);
   const practiceRef = useRef(practice);
   practiceRef.current = practice;
   const clientRef = useRef<BackendClient | null>(null);
@@ -112,6 +119,7 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
               // Push this window's audio-source choice, then read keys/devices.
               client.send({ type: "set_sources", sources: sourcesRef.current });
               client.send({ type: "get_topics" });
+              client.send({ type: "chat_history" }); // pick up the conversation after a reconnect
             }
           },
           onMessage: (msg) => {
@@ -142,6 +150,14 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
               case "live_error":
               case "live_dismissed":
                 setLive((cards) => applyLive(cards, msg));
+                break;
+              case "chat_message":
+              case "chat_delta":
+              case "chat_done":
+              case "chat_error":
+              case "chat_cleared":
+              case "chat_history":
+                setChat((messages) => applyChat(messages, msg));
                 break;
               case "screen_started":
                 setAnalyzing(true);
@@ -226,9 +242,10 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
   const setSources = useCallback(
     (sources: SourcesConfig) => {
       sourcesRef.current = sources;
-      send({ type: "set_sources", sources });
+      // Before the connection opens there is nothing to warn about: the choice is sent on connect.
+      clientRef.current?.send({ type: "set_sources", sources });
     },
-    [send],
+    [],
   );
 
   const nextQuestion = useCallback(
@@ -246,6 +263,9 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
     },
     [send],
   );
+  const sendChat = useCallback((text: string) => void send({ type: "chat_send", text }), [send]);
+  const stopAnswer = useCallback((id: number) => void send({ type: "chat_stop", id }), [send]);
+  const clearChat = useCallback(() => void send({ type: "chat_clear" }), [send]);
   const solveScreen = useCallback(() => void send({ type: "solve_screen" }), [send]);
   const analyzeScreen = useCallback(() => {
     if (send({ type: "analyze_screen" })) setAnalyzing(true);
@@ -280,5 +300,9 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
     solveScreen,
     analyzeScreen,
     analyzing,
+    chat,
+    sendChat,
+    stopAnswer,
+    clearChat,
   };
 }

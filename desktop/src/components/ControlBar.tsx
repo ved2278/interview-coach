@@ -1,7 +1,7 @@
 import { allowedActions, formatDuration, type ControlAction, type SessionState } from "../lib/protocol";
 
 const LABELS: Record<ControlAction, string> = {
-  start: "Start",
+  start: "Start Interview",
   pause: "Pause",
   resume: "Resume",
   stop: "Stop",

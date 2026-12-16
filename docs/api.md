@@ -82,7 +82,25 @@ devices immediately; speech already captured still finishes.
 The answer mode is the session's Short / Detailed / Coding setting. A question unknown to the bank
 can be scored by sending `question` (text) instead of `question_id`.
 
-## Live copilot messages
+## Interview chat messages
+
+Detected questions, typed messages and screen problems all become chat messages with one shared
+history (`role`: `interviewer`, `user`, `screen`, `assistant`).
+
+| Client → server | Reply |
+| --- | --- |
+| `{"type":"chat_send","text":"…"}` | `{"type":"chat_ack","id"}`, then the events below |
+| `{"type":"chat_stop","id":<answer id>}` | `{"type":"chat_stopping","id","ok"}`; the answer ends with `status:"stopped"` |
+| `{"type":"chat_clear"}` | `{"type":"chat_clear_ok"}` plus `{"type":"chat_cleared"}` to every window |
+| `{"type":"chat_history"}` | `{"type":"chat_history","messages":[…]}` (sent by the UI on every connect) |
+
+Server events: `{"type":"chat_message","id","role","text","at","reply_to"?,"status"?}` for every
+new message (an answer starts with `status:"streaming"` and empty text);
+`{"type":"chat_delta","id","text"}` for each piece of a streaming answer;
+`{"type":"chat_done","id","text","status","engine","ms","solution"?,"title"?}` with the full text;
+`{"type":"chat_error","id","message","text"}` keeping any words already written.
+
+## Live copilot messages (earlier API, still supported)
 
 Meeting-audio transcripts are checked for interviewer questions automatically (on by default).
 

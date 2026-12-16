@@ -101,8 +101,11 @@ class LiveAssistant:
         get_mode: Callable[[], str],
         clock: Callable[[], float] = time.time,
         gap_s: float = 1.2,
+        handoff: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self.llm = llm
+        # When set, detected questions go to the chat engine instead of live cards.
+        self._handoff = handoff
         self.bank = bank
         self._emit = emit
         self._is_busy = is_busy
@@ -133,6 +136,10 @@ class LiveAssistant:
             return
         utterance = self.assembler.take()
         if not is_question(utterance) or self._duplicate(utterance, now):
+            return
+        if self._handoff is not None:
+            self._asked.append((now, utterance))
+            await self._handoff(utterance)
             return
         await self._start(utterance, manual=False)
 
@@ -212,17 +219,7 @@ class LiveAssistant:
     def build_screen_request(
         self, text: str, mode: str, image: bytes | None = None, image_mime: str = "image/jpeg"
     ) -> ChatRequest:
-        guide = SCREEN_GUIDE.get(mode, SCREEN_GUIDE["short"])
-        shot = "The screenshot is attached." if image else "No screenshot: use the OCR text."
-        prompt = f"Text read from the screen (OCR):\n```\n{text}\n```\n\n{shot}\n{guide}"
-        return ChatRequest(
-            SCREEN_SYSTEM,
-            prompt,
-            max_tokens=3000,
-            coding=True,
-            image=image,
-            image_mime=image_mime,
-        )
+        return screen_request(text, mode, image, image_mime)
 
     async def _answer(
         self,
@@ -294,6 +291,18 @@ class LiveAssistant:
     async def drain(self, wait_s: float = 5.0) -> None:
         if self._tasks:
             await asyncio.wait(set(self._tasks), timeout=wait_s)
+
+
+def screen_request(
+    text: str, mode: str, image: bytes | None = None, image_mime: str = "image/jpeg"
+) -> ChatRequest:
+    """The structured coding-solution request for text (and a screenshot) from the screen."""
+    guide = SCREEN_GUIDE.get(mode, SCREEN_GUIDE["short"])
+    shot = "The screenshot is attached." if image else "No screenshot: use the OCR text."
+    prompt = f"Text read from the screen (OCR):\n```\n{text}\n```\n\n{shot}\n{guide}"
+    return ChatRequest(
+        SCREEN_SYSTEM, prompt, max_tokens=3000, coding=True, image=image, image_mime=image_mime
+    )
 
 
 def _text(value: Any, limit: int) -> str:

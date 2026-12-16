@@ -95,7 +95,7 @@ function Example({ text }: { text: string }) {
 const H4 = "mb-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-500";
 const PRE = "overflow-x-auto rounded bg-neutral-900 p-2 font-mono text-xs text-neutral-100 dark:bg-black";
 
-function Solution({ sol, answer }: { sol: CodeSolution; answer?: string }) {
+export function Solution({ sol, answer }: { sol: CodeSolution; answer?: string }) {
   const complexity = [
     sol.time_complexity && `Time ${sol.time_complexity}`,
     sol.space_complexity && `Space ${sol.space_complexity}`,

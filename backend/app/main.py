@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
 from .audio.devices import AudioUnavailable, list_input_devices
+from .chat.engine import ChatEngine
 from .coach.bank import QuestionBank
 from .coach.history import History, default_data_dir
 from .coach.service import Coach, CoachError
@@ -90,15 +91,19 @@ class Context:
             history or History(default_data_dir() / "coach.db"),
             self.hub.broadcast,
         )
+        self.chat = ChatEngine(
+            self.llm, bank, self.hub.broadcast, get_mode=lambda: self.session.mode.value
+        )
         self.live = LiveAssistant(
             self.llm,
             bank,
             self.hub.broadcast,
             is_busy=lambda: self.pipeline.busy("meeting"),
             get_mode=lambda: self.session.mode.value,
+            handoff=self.chat.on_detected,
         )
         # Tests pass a dict of fakes (capture/ocr/discard_image); the app uses the real ones.
-        self.screen = ScreenSolver(self.live.solve_screen, self.hub.broadcast, **(screen or {}))
+        self.screen = ScreenSolver(self.chat.screen, self.hub.broadcast, **(screen or {}))
 
     async def _emit(self, msg: dict[str, Any]) -> None:
         await self.hub.broadcast(msg)
@@ -158,6 +163,7 @@ def create_app(
         await ctx.coach.drain()
         await ctx.live.drain()
         await ctx.screen.drain()
+        await ctx.chat.drain()
         if ctx.background:
             await asyncio.wait(set(ctx.background), timeout=5)
         await http.aclose()
@@ -310,6 +316,25 @@ async def handle_message(ctx: Context, raw: str) -> dict[str, Any]:
         if not ctx.live.enabled:
             ctx.live.assembler.take()
         return ctx.config_message()
+    if kind == "chat_send":
+        text = msg.get("text")
+        if not isinstance(text, str):
+            return _error("chat_send needs text")
+        try:
+            return await ctx.chat.send(text)
+        except ValueError as exc:
+            return _error(str(exc))
+    if kind == "chat_stop":
+        answer_id = msg.get("id")
+        if not isinstance(answer_id, int):
+            return _error("chat_stop needs an answer id")
+        return {"type": "chat_stopping", "id": answer_id, "ok": ctx.chat.stop(answer_id)}
+    if kind == "chat_clear":
+        await ctx.chat.clear()  # broadcasts chat_cleared to every window
+        ctx.live.reset()
+        return {"type": "chat_clear_ok"}
+    if kind == "chat_history":
+        return ctx.chat.history()
     if kind == "solve_screen":  # Cmd+Shift+2: drag over a region first
         return ctx.screen.start("region")
     if kind == "analyze_screen":  # "Analyze Screen" button: the window you were working in

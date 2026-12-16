@@ -170,3 +170,133 @@ def test_vision_refused_falls_back_to_text_only(code):
 def test_claude_vision_refused_falls_back_to_text_only():
     seen = capture_bodies(lambda c: ClaudeEngine(lambda: KEY_A, c), (400,))
     assert seen[-1]["messages"][0]["content"] == "user"
+
+
+# ---- streaming --------------------------------------------------------------------
+def sse(*chunks, done=True):
+    lines = ["data: " + json.dumps({"choices": [{"delta": {"content": c}}]}) for c in chunks]
+    lines.insert(0, ": keep-alive")
+    lines.append("data: " + json.dumps({"choices": [{"delta": {}}]}))
+    if done:
+        lines.append("data: [DONE]")
+    return httpx.Response(200, content="\n\n".join(lines).encode())
+
+
+def collect(factory, handler, req=REQ):
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            return [chunk async for chunk in factory(c).stream(req)]
+
+    return run(go())
+
+
+def test_openai_compatible_stream_yields_text_chunks():
+    seen = []
+
+    def handler(req):
+        seen.append(json.loads(req.content))
+        return sse("Docker ", "builds ", "containers.")
+
+    chunks = collect(lambda c: groq(lambda: KEY_A, c), handler)
+    assert chunks == ["Docker ", "builds ", "containers."]
+    assert seen[0]["stream"] is True and "response_format" not in seen[0]
+
+
+def test_stream_vision_refused_retries_text_only():
+    seen = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        seen.append(body)
+        if isinstance(body["messages"][1]["content"], list):
+            return httpx.Response(400, json={"error": "no images"})
+        return sse("ok")
+
+    assert collect(lambda c: mistral(lambda: KEY_A, c), handler, IMG_REQ) == ["ok"]
+    assert seen[0]["model"] == "mistral-medium-2508" and seen[1]["model"] == "codestral-latest"
+
+
+def test_claude_stream_parses_events():
+    events = [
+        {"type": "message_start"},
+        {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Hello "}},
+        {"type": "ping"},
+        {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "there"}},
+        {"type": "message_stop"},
+    ]
+    body = "\n\n".join(f"event: {e['type']}\ndata: {json.dumps(e)}" for e in events)
+    seen = []
+
+    def handler(req):
+        seen.append(json.loads(req.content))
+        return httpx.Response(200, content=body.encode())
+
+    assert collect(lambda c: ClaudeEngine(lambda: KEY_A, c), handler) == ["Hello ", "there"]
+    assert seen[0]["stream"] is True
+
+
+def test_stream_status_errors_map_to_router_errors():
+    def handler(req):
+        return httpx.Response(429, headers={"retry-after": "7"})
+
+    with pytest.raises(RateLimited):
+        collect(lambda c: groq(lambda: KEY_A, c), handler)
+
+
+class StreamingFake:
+    def __init__(self, name, chunks=(), fail_after=None, error=None):
+        self.name, self.chunks, self.fail_after, self.error = name, chunks, fail_after, error
+
+    def configured(self):
+        return True
+
+    async def complete(self, req):
+        return "".join(self.chunks)
+
+    async def stream(self, req):
+        if self.error and self.fail_after is None:
+            raise self.error
+        for i, c in enumerate(self.chunks):
+            if self.fail_after is not None and i == self.fail_after:
+                raise self.error
+            yield c
+
+
+def drain(router, req=REQ):
+    async def go():
+        return [x async for x in router.stream(req)]
+
+    return run(go())
+
+
+def test_router_stream_falls_back_before_first_words():
+    router = LlmRouter(
+        [StreamingFake("mistral", error=RateLimited("busy", 30)), StreamingFake("groq", ["a", "b"])]
+    )
+    assert drain(router) == [("groq", "a"), ("groq", "b")]
+    assert router.status()[0]["cooling_down_s"] == 30
+
+
+def test_router_stream_keeps_words_and_raises_after_start():
+    router = LlmRouter(
+        [
+            StreamingFake("mistral", ["a", "b", "c"], fail_after=2, error=SttError("dropped")),
+            StreamingFake("groq", ["x"]),
+        ]
+    )
+    got = []
+
+    async def go():
+        async for item in router.stream(REQ):
+            got.append(item)
+
+    with pytest.raises(SttError):
+        run(go())
+    assert got == [("mistral", "a"), ("mistral", "b")]  # no switch mid-answer
+
+
+def test_router_stream_uses_complete_for_engines_without_streaming():
+    router = LlmRouter([FakeLlm("mistral", reply="whole answer")])
+    assert drain(router) == [("mistral", "whole answer")]
+    with pytest.raises(NoModelAvailable, match="No AI model"):
+        drain(LlmRouter([FakeLlm("mistral", configured=False)]))

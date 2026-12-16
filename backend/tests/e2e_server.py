@@ -47,6 +47,22 @@ class ScriptedEngine:
         return next(LINES["meeting" if loud else "you"])
 
 
+CHAT_ANSWERS = {
+    "aks": "I keep the old node pool running until the new one is healthy. If the upgrade fails, "
+    "I cordon and drain the new pool and scale the old pool back up, so workloads move back "
+    "without downtime.\n\n```bash\nkubectl cordon aks-new-1\nkubectl drain aks-new-1 "
+    "--ignore-daemonsets\naz aks nodepool scale -g rg --cluster-name aks -n old -c 3\n```\n\n"
+    "**Key points**\n- Blue-green node pools\n- PodDisruptionBudgets protect availability\n"
+    "- Roll back by moving workloads, not by downgrading",
+    "terraform": "I never put secrets in plain variables: I read them from Key Vault at apply "
+    "time, mark outputs as `sensitive`, and keep state in an encrypted remote backend with "
+    "locked-down access.\n\n**Key points**\n- Remote, encrypted state\n- `sensitive = true`\n"
+    "- Key Vault data sources",
+    "short": "Keep the old pool, drain the new one, scale the old one back up.",
+    "other": "Here's how I'd approach it: start from the requirement, pick the simplest design "
+    "that meets it, and add monitoring from day one.",
+}
+
 SCORE = (
     '{"score": 6, "covered": ["kubectl describe pod for events", "logs --previous"], '
     '"missed": ["OOMKilled and memory limits", "kubectl debug to reproduce"], '
@@ -65,6 +81,27 @@ class ScriptedLlm:
 
     def configured(self):
         return bool(self.keys.get("mistral"))
+
+    async def stream(self, req):
+        """Chat answers arrive a few words at a time, like the real providers."""
+        import asyncio
+
+        if req.want_json:  # structured requests (scoring, screen) are not streamed
+            yield await self.complete(req)
+            return
+        latest = req.user.split("Respond to this message:")[-1]
+        if "shorter" in latest.lower():
+            text = CHAT_ANSWERS["short"]
+        elif "Terraform" in latest:
+            text = CHAT_ANSWERS["terraform"]
+        elif "roll back" in latest:
+            text = CHAT_ANSWERS["aks"]
+        else:
+            text = CHAT_ANSWERS["other"]
+        await asyncio.sleep(0.6)
+        for word in text.split(" "):
+            await asyncio.sleep(0.04)
+            yield word + " "
 
     async def complete(self, req):
         import asyncio

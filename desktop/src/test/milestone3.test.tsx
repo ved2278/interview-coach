@@ -84,7 +84,7 @@ describe("practice protocol helpers", () => {
   it("explains which keys are missing", () => {
     const none = { deepgram: false, groq: false, mistral: false, anthropic: false };
     expect(setupHint(none)).toMatch(/Deepgram and Mistral/);
-    expect(setupHint({ ...none, deepgram: true })).toMatch(/score/);
+    expect(setupHint({ ...none, deepgram: true })).toMatch(/AI answers/);
     expect(setupHint({ ...none, mistral: true })).toMatch(/speech/);
     expect(setupHint({ ...none, groq: true })).toBeNull();
     expect(scoreColour(9)).toContain("emerald");

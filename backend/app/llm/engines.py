@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Callable
+import json
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import httpx
@@ -12,6 +13,8 @@ from ..stt.base import retry_after_seconds
 from .base import AuthFailed, ChatRequest, LlmError, NotConfigured, RateLimited
 
 TIMEOUT = 60.0
+STREAM_TIMEOUT = httpx.Timeout(60.0, connect=10.0, read=30.0)
+VISION_REFUSED = (400, 404, 413, 422)
 
 
 def _raise_for(status: int, headers: httpx.Headers, label: str) -> None:
@@ -68,6 +71,55 @@ class OpenAICompatible:
             raise LlmError(f"unexpected {self.label} response") from exc
 
     async def _send(self, key: str, req: ChatRequest, use_image: bool) -> httpx.Response:
+        body = self._body(req, use_image)
+        r = await self._post(key, body)
+        if r.status_code == 400 and "response_format" in body:
+            # Some models reject JSON mode; the prompt still asks for JSON.
+            body.pop("response_format")
+            r = await self._post(key, body)
+        return r
+
+    async def stream(self, req: ChatRequest) -> AsyncIterator[str]:
+        """Server-sent events: yields the answer a few words at a time."""
+        key = self._get_key()
+        if not key:
+            raise NotConfigured(f"no {self.label} API key")
+        use_image = bool(req.image and self.vision_model)
+        for attempt_image in (True, False) if use_image else (False,):
+            body = self._body(req, attempt_image)
+            body["stream"] = True
+            body.pop("response_format", None)  # plain text while streaming
+            try:
+                async with self._client.stream(
+                    "POST",
+                    self.url,
+                    headers={"Authorization": f"Bearer {key}"},
+                    json=body,
+                    timeout=STREAM_TIMEOUT,
+                ) as r:
+                    if r.status_code != 200:
+                        await r.aread()
+                        if attempt_image and r.status_code in VISION_REFUSED:
+                            continue  # retry with the OCR text alone
+                        _raise_for(r.status_code, r.headers, self.label)
+                    async for line in r.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            return
+                        try:
+                            delta = json.loads(data)["choices"][0].get("delta") or {}
+                        except (ValueError, KeyError, IndexError, TypeError):
+                            continue
+                        text = delta.get("content")
+                        if isinstance(text, str) and text:
+                            yield text
+                    return
+            except httpx.HTTPError as exc:
+                raise LlmError(f"{self.label} network error: {exc.__class__.__name__}") from exc
+
+    def _body(self, req: ChatRequest, use_image: bool) -> dict[str, Any]:
         if use_image and req.image:
             url = f"data:{req.image_mime};base64,{base64.b64encode(req.image).decode()}"
             image = {"url": url} if self.image_as_object else url
@@ -90,12 +142,7 @@ class OpenAICompatible:
         }
         if req.want_json:
             body["response_format"] = {"type": "json_object"}
-        r = await self._post(key, body)
-        if r.status_code == 400 and "response_format" in body:
-            # Some models reject JSON mode; the prompt still asks for JSON.
-            body.pop("response_format")
-            r = await self._post(key, body)
-        return r
+        return body
 
     async def _post(self, key: str, body: dict[str, Any]) -> httpx.Response:
         try:
@@ -166,7 +213,47 @@ class ClaudeEngine:
         except (KeyError, TypeError, ValueError) as exc:
             raise LlmError("unexpected Claude response") from exc
 
-    async def _send(self, key: str, req: ChatRequest, use_image: bool) -> httpx.Response:
+    async def stream(self, req: ChatRequest) -> AsyncIterator[str]:
+        key = self._get_key()
+        if not key:
+            raise NotConfigured("no Claude API key")
+        for attempt_image in (True, False) if req.image else (False,):
+            body = self._body(req, attempt_image)
+            body["stream"] = True
+            try:
+                async with self._client.stream(
+                    "POST",
+                    self.url,
+                    headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
+                    json=body,
+                    timeout=STREAM_TIMEOUT,
+                ) as r:
+                    if r.status_code != 200:
+                        await r.aread()
+                        if attempt_image and r.status_code in (400, 413, 422):
+                            continue
+                        _raise_for(r.status_code, r.headers, "Claude")
+                    async for line in r.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        try:
+                            event = json.loads(line[5:].strip())
+                        except ValueError:
+                            continue
+                        kind = event.get("type")
+                        if kind == "content_block_delta":
+                            text = (event.get("delta") or {}).get("text")
+                            if isinstance(text, str) and text:
+                                yield text
+                        elif kind == "message_stop":
+                            return
+                        elif kind == "error":
+                            raise LlmError("Claude stream error")
+                    return
+            except httpx.HTTPError as exc:
+                raise LlmError(f"Claude network error: {exc.__class__.__name__}") from exc
+
+    def _body(self, req: ChatRequest, use_image: bool) -> dict[str, Any]:
         system = req.system + ("\nRespond with a single JSON object only." if req.want_json else "")
         content: Any = req.user
         if use_image and req.image:
@@ -181,16 +268,19 @@ class ClaudeEngine:
                 },
                 {"type": "text", "text": req.user},
             ]
+        return {
+            "model": self.coding_model if req.coding else self.model,
+            "max_tokens": req.max_tokens,
+            "system": system,
+            "messages": [{"role": "user", "content": content}],
+        }
+
+    async def _send(self, key: str, req: ChatRequest, use_image: bool) -> httpx.Response:
         try:
             return await self._client.post(
                 self.url,
                 headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
-                json={
-                    "model": self.coding_model if req.coding else self.model,
-                    "max_tokens": req.max_tokens,
-                    "system": system,
-                    "messages": [{"role": "user", "content": content}],
-                },
+                json=self._body(req, use_image),
                 timeout=TIMEOUT,
             )
         except httpx.HTTPError as exc:

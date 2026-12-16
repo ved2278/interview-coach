@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from time import monotonic
 from typing import Any
 
@@ -58,6 +58,54 @@ class LlmRouter:
             )
         raise NoModelAvailable("AI scoring unavailable: " + "; ".join(reasons))
 
+    async def stream(self, req: ChatRequest) -> AsyncIterator[tuple[str, str]]:
+        """Yield (engine name, text chunk) as the answer is written.
+
+        Falls through to the next engine only while nothing has been shown yet; once words
+        are on screen a failure is raised to the caller (which keeps the partial answer).
+        """
+        reasons: list[str] = []
+        for engine in self.engines:
+            if not engine.configured():
+                continue
+            if self._cooldown.get(engine.name, 0.0) > self._clock():
+                reasons.append(f"{engine.name}: {self._last_error.get(engine.name, 'waiting')}")
+                continue
+            started = False
+            try:
+                async for chunk in _chunks(engine, req):
+                    started = True
+                    yield engine.name, chunk
+            except NotConfigured:
+                if started:
+                    raise
+                continue
+            except RateLimited as exc:
+                self._park(engine.name, exc.retry_after, str(exc))
+                if started:
+                    raise
+                reasons.append(f"{engine.name}: {exc}")
+                continue
+            except AuthFailed as exc:
+                self._park(engine.name, AUTH_COOLDOWN, str(exc))
+                if started:
+                    raise
+                reasons.append(f"{engine.name}: {exc}")
+                continue
+            except LlmError as exc:
+                self._park(engine.name, TRANSIENT_COOLDOWN, str(exc))
+                if started:
+                    raise
+                reasons.append(f"{engine.name}: {exc}")
+                continue
+            self._last_error.pop(engine.name, None)
+            return
+        if not reasons:
+            raise NoModelAvailable(
+                "No AI model set up. Add a free Mistral or Groq key in Settings."
+            )
+        raise NoModelAvailable("AI answers unavailable: " + "; ".join(reasons))
+
     def _park(self, name: str, seconds: float, reason: str) -> None:
         self._cooldown[name] = self._clock() + seconds
         self._last_error[name] = reason
@@ -77,3 +125,14 @@ class LlmRouter:
             }
             for e in self.engines
         ]
+
+
+async def _chunks(engine: LlmEngine, req: ChatRequest) -> AsyncIterator[str]:
+    """Engines without streaming (or test fakes) deliver the whole answer as one chunk."""
+    stream = getattr(engine, "stream", None)
+    if stream is None:
+        yield await engine.complete(req)
+        return
+    async for chunk in stream(req):
+        if chunk:
+            yield chunk

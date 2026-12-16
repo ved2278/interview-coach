@@ -11,16 +11,16 @@ function buttons() {
 }
 
 describe("ControlBar", () => {
-  it("idle: only Start is enabled", () => {
+  it("idle: only Start Interview is enabled", () => {
     render(<ControlBar state="idle" activeSeconds={0} connected onAction={() => {}} />);
-    expect(buttons()).toEqual({ Start: false, Pause: true, Stop: true });
+    expect(buttons()).toEqual({ "Start Interview": false, Pause: true, Stop: true });
     expect(screen.getByRole("status")).toHaveAccessibleName("Not capturing");
   });
 
   it("running: Pause and Stop, capture indicator on", () => {
     const onAction = vi.fn();
     render(<ControlBar state="running" activeSeconds={61} connected onAction={onAction} />);
-    expect(buttons()).toEqual({ Start: true, Pause: false, Stop: false });
+    expect(buttons()).toEqual({ "Start Interview": true, Pause: false, Stop: false });
     expect(screen.getByRole("status")).toHaveAccessibleName("Capturing");
     expect(screen.getByText("01:01")).toBeInTheDocument();
     fireEvent.click(screen.getByText("Pause"));
@@ -29,7 +29,7 @@ describe("ControlBar", () => {
 
   it("paused: shows Resume instead of Pause", () => {
     render(<ControlBar state="paused" activeSeconds={0} connected onAction={() => {}} />);
-    expect(buttons()).toEqual({ Start: true, Resume: false, Stop: false });
+    expect(buttons()).toEqual({ "Start Interview": true, Resume: false, Stop: false });
   });
 
   it("disconnected: everything disabled", () => {

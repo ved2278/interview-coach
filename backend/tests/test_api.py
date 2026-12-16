@@ -249,25 +249,69 @@ LIVE_REPLY = json.dumps(
 )
 
 
-def test_live_question_detected_from_meeting_audio_end_to_end():
+CHAT_REPLY = "A pod is the smallest deployable unit.\n\n**Key points**\n- shared network"
+
+
+def until_all(ws, kinds, limit=300):
+    """Collect the first message of each kind; events from other tasks may interleave."""
+    seen = {}
+    for _ in range(limit):
+        msg = ws.receive_json()
+        seen.setdefault(msg["type"], []).append(msg)
+        if all(k in seen for k in kinds):
+            return seen
+    raise AssertionError(f"missing {set(kinds) - set(seen)}")
+
+
+def test_question_detected_from_meeting_audio_lands_in_chat():
     from tests.fakes import FakeLlm
 
     # Real-time audio: the interviewer speaks, then there is silence while we wait.
     clip = np.concatenate([speech_clip(), silence(2.0)])
     client, _, _ = build(
-        {"meeting": clip}, missing={"you"}, llm=FakeLlm("mistral", LIVE_REPLY), realtime=True
+        {"meeting": clip}, missing={"you"}, llm=FakeLlm("mistral", CHAT_REPLY), realtime=True
     )
     # The fake STT engine returns "Explain a Kubernetes pod." for every segment.
     with client.websocket_connect(f"/ws?token={TOKEN}") as ws:
         ws.receive_json()
         ws.send_text(json.dumps({"type": "control", "action": "start"}))
-        assert recv_until(ws, "transcript")["source"] == "meeting"
-        q = recv_until(ws, "live_question")
-        assert q["text"] == "Explain a Kubernetes pod."
-        a = recv_until(ws, "live_answer")
-        assert a["id"] == q["id"] and a["answer"].startswith("A pod is")
+        seen = until_all(ws, ["transcript", "chat_message", "chat_done"])
+        question, answer = seen["chat_message"][:2]
+        assert question["role"] == "interviewer" and question["text"] == "Explain a Kubernetes pod."
+        assert answer["role"] == "assistant" and answer["reply_to"] == question["id"]
+        done = seen["chat_done"][0]
+        assert done["id"] == answer["id"] and done["text"].startswith("A pod is")
+        assert done["engine"] == "mistral" and done["status"] == "done"
         ws.send_text(json.dumps({"type": "control", "action": "stop"}))
         recv_until(ws, "state")
+
+
+def test_typed_question_history_and_clear():
+    from tests.fakes import FakeLlm
+
+    llm = FakeLlm("mistral", CHAT_REPLY)
+    client, _, _ = build(llm=llm)
+    with client.websocket_connect(f"/ws?token={TOKEN}") as ws:
+        ws.receive_json()
+        ws.send_text(json.dumps({"type": "chat_send", "text": "What is a pod?"}))
+        seen = until_all(ws, ["chat_ack", "chat_done"])
+        assert seen["chat_message"][0] == {**seen["chat_message"][0], "role": "user"}
+        ws.send_text(json.dumps({"type": "chat_send", "text": "Shorter please"}))
+        until_all(ws, ["chat_ack", "chat_done"])
+        # the follow-up sees the earlier turns
+        assert "What is a pod?" in llm.requests[-1].user
+        assert "A pod is the smallest" in llm.requests[-1].user
+        ws.send_text(json.dumps({"type": "chat_history"}))
+        history = recv_until(ws, "chat_history")["messages"]
+        assert [m["role"] for m in history] == ["user", "assistant", "user", "assistant"]
+        ws.send_text(json.dumps({"type": "chat_send", "text": "   "}))
+        assert recv_until(ws, "error")["message"] == "Type a question first."
+        ws.send_text(json.dumps({"type": "chat_stop", "id": 999}))
+        assert recv_until(ws, "chat_stopping")["ok"] is False
+        ws.send_text(json.dumps({"type": "chat_clear"}))
+        recv_until(ws, "chat_cleared")
+        ws.send_text(json.dumps({"type": "chat_history"}))
+        assert recv_until(ws, "chat_history")["messages"] == []
 
 
 def test_manual_ask_and_toggle():
@@ -314,15 +358,12 @@ def test_screen_analysis_end_to_end():
         for kind, msg in (("window", "analyze_screen"), ("region", "solve_screen")):
             ws.send_text(json.dumps({"type": msg}))
             assert recv_until(ws, "screen_started")["kind"] == kind
-            seen = {}
-            for _ in range(200):
-                msg = ws.receive_json()
-                seen.setdefault(msg["type"], msg)
-                if {"live_question", "live_answer", "screen_done"} <= seen.keys():
-                    break
-            card, answer = seen["live_question"], seen["live_answer"]
-            assert card["source"] == "screen"
+            seen = until_all(ws, ["chat_message", "chat_done", "screen_done"])
+            card, answer = seen["chat_message"][:2]
+            assert card["role"] == "screen"
             assert card["text"].startswith("Given an array of integers")
-            assert answer["id"] == card["id"] and answer["source"] == "screen"
+            assert answer["reply_to"] == card["id"]
+            done = seen["chat_done"][0]
+            assert done["id"] == answer["id"] and done["text"].startswith("A pod is")
     assert discarded == [Path("fake-window.png")] * 2  # screenshots never outlive OCR
     assert all(req.image == b"jpg" for req in llm.requests)
