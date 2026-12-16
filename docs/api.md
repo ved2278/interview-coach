@@ -92,7 +92,13 @@ history (`role`: `interviewer`, `user`, `screen`, `assistant`).
 | `{"type":"chat_send","text":"…"}` | `{"type":"chat_ack","id"}`, then the events below |
 | `{"type":"chat_stop","id":<answer id>}` | `{"type":"chat_stopping","id","ok"}`; the answer ends with `status:"stopped"` |
 | `{"type":"chat_clear"}` | `{"type":"chat_clear_ok"}` plus `{"type":"chat_cleared"}` to every window |
-| `{"type":"chat_history"}` | `{"type":"chat_history","messages":[…]}` (sent by the UI on every connect) |
+| `{"type":"chat_history"}` | `{"type":"chat_history","session_id","messages":[…]}` (sent by the UI on every connect) |
+| `{"type":"practice_next","topic":…\|null,"level":…\|null}` | `chat_ack`; a `chat_message` with `role:"practice"` and `practice:{id,topic,topic_name,level}` |
+| `{"type":"practice_score","id":<practice message id>,"answer":"…"}` | `chat_ack`; your answer (`role:"user"`, `practice:{answer_to}`), then an answer whose `chat_done` has `score:{score,covered,missed,feedback,model_answer}` |
+| `{"type":"session_list"}` | `{"type":"sessions","sessions":[{id,started,updated,title,questions}],"current","practice":[{topic,count,average}]}` |
+| `{"type":"session_get","id":1}` | `{"type":"session","id","started","updated","title","messages":[…],"transcript":[{at,source,text}]}` |
+| `{"type":"session_delete","id":1}` or without `id` (all) | `sessions` |
+| `{"type":"get_profile"}` / `{"type":"set_profile","resume":"…","job":"…"}` | `{"type":"profile","resume","job"}` (stored only on the Mac, 20,000 characters each) |
 
 Server events: `{"type":"chat_message","id","role","text","at","reply_to"?,"status"?}` for every
 new message (an answer starts with `status:"streaming"` and empty text);

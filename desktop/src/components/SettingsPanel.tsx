@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ConfigMessage, Provider, SourceLabel } from "../lib/protocol";
 import { clampOpacity, MIN_OPACITY, type Theme, type UiSettings } from "../lib/settings";
 
@@ -9,6 +9,106 @@ interface Props {
   config: ConfigMessage | null;
   onSaveKey: (provider: Provider, key: string) => void;
   onDeleteKey: (provider: Provider) => void;
+  /** Your resume and the job description (stored only on this Mac). */
+  profile?: { resume: string; job: string } | null;
+  onLoadProfile?: () => void;
+  onSaveProfile?: (resume: string, job: string) => void;
+}
+
+const LIMIT = 20000;
+
+function AboutYou({
+  profile,
+  onLoad,
+  onSave,
+}: {
+  profile: { resume: string; job: string } | null;
+  onLoad: () => void;
+  onSave: (resume: string, job: string) => void;
+}) {
+  const [resume, setResume] = useState("");
+  const [job, setJob] = useState("");
+  const [dirty, setDirty] = useState(false);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => onLoad(), [onLoad]);
+  useEffect(() => {
+    if (profile && !dirty) {
+      setResume(profile.resume);
+      setJob(profile.job);
+    }
+  }, [profile, dirty]);
+  const area =
+    "w-full resize-y rounded border border-neutral-300 bg-transparent px-1.5 py-1 text-xs dark:border-neutral-600";
+  return (
+    <form
+      aria-label="About you"
+      className="space-y-1.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave(resume, job);
+        setDirty(false);
+        setSaved(true);
+      }}
+    >
+      <label className="block space-y-0.5">
+        <span className="text-xs font-medium">Resume or background</span>
+        <textarea
+          aria-label="Resume"
+          rows={4}
+          maxLength={LIMIT}
+          value={resume}
+          placeholder="Paste your resume, or a few lines about your roles, projects and tools"
+          onChange={(e) => {
+            setResume(e.target.value);
+            setDirty(true);
+            setSaved(false);
+          }}
+          className={area}
+        />
+      </label>
+      <label className="block space-y-0.5">
+        <span className="text-xs font-medium">Job description</span>
+        <textarea
+          aria-label="Job description"
+          rows={3}
+          maxLength={LIMIT}
+          value={job}
+          placeholder="Paste the job description for the role you're interviewing for"
+          onChange={(e) => {
+            setJob(e.target.value);
+            setDirty(true);
+            setSaved(false);
+          }}
+          className={area}
+        />
+      </label>
+      <div className="flex items-center gap-1">
+        <button type="submit" disabled={!dirty} className="rounded bg-blue-600 px-2 py-0.5 text-xs text-white disabled:opacity-40">
+          Save
+        </button>
+        {(resume || job) && (
+          <button
+            type="button"
+            onClick={() => {
+              setResume("");
+              setJob("");
+              onSave("", "");
+              setDirty(false);
+              setSaved(true);
+            }}
+            className="rounded bg-neutral-200 px-2 py-0.5 text-xs text-neutral-900 dark:bg-neutral-700 dark:text-neutral-100"
+          >
+            Clear
+          </button>
+        )}
+        {saved && <span className="text-xs text-emerald-600">Saved</span>}
+      </div>
+      <p className="text-[11px] text-neutral-500">
+        Stored only on this Mac. Sent with each question to your AI provider so answers like “tell me about
+        yourself” use your real background.
+      </p>
+    </form>
+  );
 }
 
 const SPEECH: { id: Provider; label: string; hint: string }[] = [
@@ -80,7 +180,17 @@ function KeyRow({
   );
 }
 
-export function SettingsPanel({ settings, onChange, onClose, config, onSaveKey, onDeleteKey }: Props) {
+export function SettingsPanel({
+  settings,
+  onChange,
+  onClose,
+  config,
+  onSaveKey,
+  onDeleteKey,
+  profile = null,
+  onLoadProfile,
+  onSaveProfile,
+}: Props) {
   const devices = config?.devices ?? [];
   const engineNote = (name: string): string | null => {
     const e = config?.engines.find((x) => x.name === name && x.last_error) ?? config?.llm.find((x) => x.name === name);
@@ -148,6 +258,13 @@ export function SettingsPanel({ settings, onChange, onClose, config, onSaveKey, 
         Scoring and answers: Mistral first, then Groq, then Claude. All keys are stored in the macOS Keychain
         and never shown again.
       </p>
+
+      {onLoadProfile && onSaveProfile && (
+        <>
+          <h3 className="pt-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">About you</h3>
+          <AboutYou profile={profile} onLoad={onLoadProfile} onSave={onSaveProfile} />
+        </>
+      )}
 
       <h3 className="pt-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Audio sources</h3>
       {config?.audio_error && <p className="text-xs text-amber-700 dark:text-amber-300">{config.audio_error}</p>}

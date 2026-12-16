@@ -47,6 +47,11 @@ class History:
         if str(path) != ":memory:":
             os.chmod(self.path, 0o600)
 
+    @property
+    def connection(self) -> sqlite3.Connection:
+        """Shared with the interview session store (same owner-only file)."""
+        return self._db
+
     def add(
         self,
         *,

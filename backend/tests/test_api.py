@@ -367,3 +367,44 @@ def test_screen_analysis_end_to_end():
             assert done["id"] == answer["id"] and done["text"].startswith("A pod is")
     assert discarded == [Path("fake-window.png")] * 2  # screenshots never outlive OCR
     assert all(req.image == b"jpg" for req in llm.requests)
+
+
+def test_practice_sessions_and_profile_over_websocket():
+    from tests.fakes import FakeLlm
+
+    llm = FakeLlm("mistral", GOOD_SCORE)
+    client, _, _ = build(llm=llm)
+    with client.websocket_connect(f"/ws?token={TOKEN}") as ws:
+        ws.receive_json()
+        # profile
+        ws.send_text(json.dumps({"type": "set_profile", "resume": "Ved, CKA", "job": "SRE"}))
+        assert recv_until(ws, "profile") == {"type": "profile", "resume": "Ved, CKA", "job": "SRE"}
+        ws.send_text(json.dumps({"type": "set_profile", "resume": 5}))
+        assert recv_until(ws, "error")
+        # practice in the chat
+        ws.send_text(json.dumps({"type": "practice_next", "topic": "docker", "level": None}))
+        seen = until_all(ws, ["chat_ack", "chat_message"])
+        q = seen["chat_message"][0]
+        assert q["role"] == "practice" and q["practice"]["topic"] == "docker"
+        ws.send_text(
+            json.dumps({"type": "practice_score", "id": q["id"], "answer": "Layers are cached."})
+        )
+        done = until_all(ws, ["chat_done"])["chat_done"][0]
+        assert done["score"]["feedback"]
+        # a typed question uses the profile
+        llm.reply = "Answer."
+        ws.send_text(json.dumps({"type": "chat_send", "text": "Tell me about yourself"}))
+        until_all(ws, ["chat_done"])
+        assert "Resume:\nVed, CKA" in llm.requests[-1].user
+        # history of interviews
+        ws.send_text(json.dumps({"type": "session_list"}))
+        listed = recv_until(ws, "sessions")
+        assert listed["current"] == listed["sessions"][0]["id"]
+        assert listed["practice"][0]["topic"] == "docker"
+        ws.send_text(json.dumps({"type": "session_get", "id": listed["current"]}))
+        got = recv_until(ws, "session")
+        assert [m["role"] for m in got["messages"]][:3] == ["practice", "user", "assistant"]
+        ws.send_text(json.dumps({"type": "session_get", "id": 999}))
+        assert "history" in recv_until(ws, "error")["message"]
+        ws.send_text(json.dumps({"type": "session_delete", "id": listed["current"]}))
+        assert recv_until(ws, "sessions")["sessions"] == []

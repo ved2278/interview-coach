@@ -80,7 +80,7 @@ def test_typed_question_streams_an_answer():
 def test_follow_up_sees_history_and_profile():
     eng = Streamer(["ok"])
     chat, _ = make(eng, mode="detailed")
-    chat.profile = "Ved: 7 years DevOps, CKA, AKS in production"
+    chat._profile = lambda: "Ved: 7 years DevOps, CKA, AKS in production"
 
     async def go():
         await chat.on_detected("How do you secure an AKS cluster?")

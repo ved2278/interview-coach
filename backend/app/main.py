@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import __version__
 from .audio.devices import AudioUnavailable, list_input_devices
 from .chat.engine import ChatEngine
+from .chat.store import SessionStore
 from .coach.bank import QuestionBank
 from .coach.history import History, default_data_dir
 from .coach.service import Coach, CoachError
@@ -26,6 +27,7 @@ from .llm.base import LlmEngine
 from .llm.engines import ClaudeEngine, groq, mistral
 from .llm.router import LlmRouter
 from .pipeline import Pipeline, SourceFactory, device_source_factory
+from .profile import ProfileStore
 from .screen.solver import ScreenSolver
 from .secrets import InvalidKey, KeyStore
 from .session import Action, Mode, Session
@@ -91,8 +93,19 @@ class Context:
             history or History(default_data_dir() / "coach.db"),
             self.hub.broadcast,
         )
+        # Tests pass their own in-memory history; then the profile stays in memory too.
+        self.profile = ProfileStore(
+            None if history is not None else default_data_dir() / "profile.json"
+        )
+        self.sessions = SessionStore(self.coach.history.connection)
         self.chat = ChatEngine(
-            self.llm, bank, self.hub.broadcast, get_mode=lambda: self.session.mode.value
+            self.llm,
+            bank,
+            self.hub.broadcast,
+            get_mode=lambda: self.session.mode.value,
+            store=self.sessions,
+            coach=self.coach,
+            profile=self.profile.prompt_text,
         )
         self.live = LiveAssistant(
             self.llm,
@@ -108,6 +121,7 @@ class Context:
     async def _emit(self, msg: dict[str, Any]) -> None:
         await self.hub.broadcast(msg)
         if msg.get("type") == "transcript":
+            await self.chat.on_transcript(msg)
             await self.live.on_transcript(msg)
 
     async def _tick(self, force: bool) -> None:
@@ -240,6 +254,15 @@ async def _control(ctx: Context, action: Action) -> dict[str, Any]:
     return session.snapshot()
 
 
+def sessions_message(ctx: Context) -> dict[str, Any]:
+    return {
+        "type": "sessions",
+        "sessions": ctx.sessions.list(),
+        "current": ctx.chat.session_id,
+        "practice": ctx.coach.history.stats(),
+    }
+
+
 async def handle_message(ctx: Context, raw: str) -> dict[str, Any]:
     """Apply one client message and return the reply to send back."""
     if len(raw.encode()) > MAX_MESSAGE_BYTES:
@@ -335,6 +358,43 @@ async def handle_message(ctx: Context, raw: str) -> dict[str, Any]:
         return {"type": "chat_clear_ok"}
     if kind == "chat_history":
         return ctx.chat.history()
+    if kind == "practice_next":
+        try:
+            return await ctx.chat.practice_next(msg.get("topic"), msg.get("level"))
+        except ValueError as exc:
+            return _error(str(exc))
+    if kind == "practice_score":
+        try:
+            return await ctx.chat.practice_score(msg.get("id"), msg.get("answer"))
+        except ValueError as exc:
+            return _error(str(exc))
+    if kind == "session_list":
+        return sessions_message(ctx)
+    if kind == "session_get":
+        sid = msg.get("id")
+        found = ctx.sessions.get(sid) if isinstance(sid, int) else None
+        if found is None:
+            return _error("That interview isn't in history any more.")
+        return {"type": "session", **found}
+    if kind == "session_delete":
+        sid = msg.get("id")
+        if sid is not None and not isinstance(sid, int):
+            return _error("session_delete needs an id or nothing (all)")
+        ctx.sessions.delete(sid)
+        if sid is None or sid == ctx.chat.session_id:
+            ctx.chat.session_id = None  # the next message starts a new session
+        return sessions_message(ctx)
+    if kind == "get_profile":
+        return ctx.profile.message()
+    if kind == "set_profile":
+        resume, job = msg.get("resume", ""), msg.get("job", "")
+        if not isinstance(resume, str) or not isinstance(job, str):
+            return _error("set_profile needs text")
+        try:
+            ctx.profile.set(resume, job)
+        except ValueError as exc:
+            return _error(str(exc))
+        return ctx.profile.message()
     if kind == "solve_screen":  # Cmd+Shift+2: drag over a region first
         return ctx.screen.start("region")
     if kind == "analyze_screen":  # "Analyze Screen" button: the window you were working in

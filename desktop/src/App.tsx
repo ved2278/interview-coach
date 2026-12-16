@@ -5,7 +5,7 @@ import { ModeTabs } from "./components/ModeTabs";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { useBackend } from "./hooks/useBackend";
 import { onShortcut, setAlwaysOnTop, setWindowBlur } from "./lib/platform";
-import { displaySeconds, liveCaption, toggleAction } from "./lib/protocol";
+import { answerFromTranscript, displaySeconds, liveCaption, toggleAction } from "./lib/protocol";
 import { HALO_BELOW, loadSettings, paneBacking, resolveDark, saveSettings, type UiSettings } from "./lib/settings";
 
 const STATUS_TEXT: Record<string, string> = {
@@ -122,6 +122,9 @@ export default function App() {
           config={backend.config}
           onSaveKey={backend.saveKey}
           onDeleteKey={backend.deleteKey}
+          profile={backend.profile}
+          onLoadProfile={backend.loadProfile}
+          onSaveProfile={backend.saveProfile}
         />
       )}
 
@@ -165,6 +168,15 @@ export default function App() {
         onStop={backend.stopAnswer}
         onClear={backend.clearChat}
         onAnalyzeScreen={backend.analyzeScreen}
+        topics={backend.practice.topics}
+        onPracticeNext={backend.practiceNext}
+        onPracticeScore={backend.practiceScore}
+        spokenSince={(at) => answerFromTranscript(backend.lines, at)}
+        sessions={backend.sessions}
+        openSession={backend.openSession}
+        onLoadSessions={backend.loadSessions}
+        onShowSession={backend.showSession}
+        onDeleteSession={backend.deleteSession}
       />
 
       <footer className="text-[10px] leading-snug text-neutral-500">

@@ -60,6 +60,16 @@ class Coach:
     ) -> dict[str, Any]:
         if not isinstance(request_id, str) or not 1 <= len(request_id) <= 64:
             raise CoachError("score_answer needs a request_id")
+        reference, text, topic = self.resolve(question_id, question_text, answer)
+        task = asyncio.create_task(
+            self._score(request_id, reference.id if reference else None, topic, text, answer, mode)
+        )
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return {"type": "scoring", "request_id": request_id}
+
+    def resolve(self, question_id: Any, question_text: Any, answer: Any) -> tuple[Any, str, str]:
+        """Validate an answer and find its question: (bank question or None, text, topic)."""
         if not isinstance(answer, str) or len(answer.strip()) < 3:
             raise CoachError("Say or type your answer first.")
         if len(answer) > MAX_ANSWER_CHARS:
@@ -68,15 +78,27 @@ class Coach:
         if reference is None:
             if not isinstance(question_text, str) or len(question_text.strip()) < 5:
                 raise CoachError("score_answer needs a known question_id or the question text")
-            text, topic = question_text.strip()[:1000], "custom"
-        else:
-            text, topic = reference.text, reference.topic
-        task = asyncio.create_task(
-            self._score(request_id, reference.id if reference else None, topic, text, answer, mode)
+            return None, question_text.strip()[:1000], "custom"
+        return reference, reference.text, reference.topic
+
+    async def score(
+        self, question_id: str | None, topic: str, question: str, answer: str, mode: str
+    ) -> dict[str, Any]:
+        """Score one answer and save the attempt. Raises LlmError when no model answers."""
+        reference = self.bank.get(question_id) if question_id else None
+        req = build_request(question, answer, mode, reference, self.bank.search(question, limit=3))
+        raw, engine = await self.llm.complete(req)
+        result = parse_result(raw)
+        attempt_id = self.history.add(
+            question_id=question_id,
+            topic=topic,
+            question=question,
+            answer=answer,
+            mode=mode,
+            result=result.to_json(),
+            engine=engine,
         )
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-        return {"type": "scoring", "request_id": request_id}
+        return {"attempt_id": attempt_id, "engine": engine, **result.to_json()}
 
     async def _score(
         self,
@@ -87,33 +109,19 @@ class Coach:
         answer: str,
         mode: str,
     ) -> None:
-        reference = self.bank.get(question_id) if question_id else None
-        req = build_request(question, answer, mode, reference, self.bank.search(question, limit=3))
         try:
-            raw, engine = await self.llm.complete(req)
-            result = parse_result(raw)
+            scored = await self.score(question_id, topic, question, answer, mode)
         except LlmError as exc:
             await self._emit({"type": "score_error", "request_id": request_id, "message": str(exc)})
             return
-        attempt_id = self.history.add(
-            question_id=question_id,
-            topic=topic,
-            question=question,
-            answer=answer,
-            mode=mode,
-            result=result.to_json(),
-            engine=engine,
-        )
         await self._emit(
             {
                 "type": "score",
                 "request_id": request_id,
-                "attempt_id": attempt_id,
                 "question_id": question_id,
                 "question": question,
                 "mode": mode,
-                "engine": engine,
-                **result.to_json(),
+                **scored,
             }
         )
 

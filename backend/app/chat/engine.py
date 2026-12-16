@@ -15,9 +15,11 @@ from typing import Any
 
 from ..coach.bank import QuestionBank
 from ..coach.scoring import _extract_json
+from ..coach.service import Coach
 from ..live.assistant import NO_PROBLEM, _solution, screen_request
 from ..llm.base import ChatRequest, LlmError
 from ..llm.router import LlmRouter
+from .store import SessionStore
 
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
 log = logging.getLogger(__name__)
@@ -60,6 +62,9 @@ class ChatEngine:
         emit: Emit,
         get_mode: Callable[[], str],
         clock: Callable[[], float] = time.time,
+        store: SessionStore | None = None,
+        coach: Coach | None = None,
+        profile: Callable[[], str] | None = None,
     ) -> None:
         self.llm = llm
         self.bank = bank
@@ -67,7 +72,10 @@ class ChatEngine:
         self._get_mode = get_mode
         self._clock = clock
         self.messages: list[dict[str, Any]] = []
-        self.profile = ""  # resume / job summary (milestone 2)
+        self.store = store
+        self.coach = coach
+        self._profile = profile or (lambda: "")
+        self.session_id: int | None = None
         self._next_id = 1
         self._tasks: dict[int, asyncio.Task[None]] = {}
 
@@ -97,6 +105,48 @@ class ChatEngine:
         self._spawn(msg, req=req, structured=True)
         return {"type": "chat_ack", "id": msg["id"]}
 
+    async def on_transcript(self, msg: dict[str, Any]) -> None:
+        """Keep every heard sentence with the session (the full transcript)."""
+        text = str(msg.get("text", "")).strip()
+        if self.store is None or not text:
+            return
+        self.store.add_transcript(
+            self._session(), str(msg.get("source", "")), text, float(msg.get("at") or self._clock())
+        )
+
+    async def practice_next(self, topic: Any, level: Any) -> dict[str, Any]:
+        """Ask a practice question from the bank as a chat message."""
+        if self.coach is None:
+            raise ValueError("Practice isn't available.")
+        q = self.coach.next_question(topic, level)  # CoachError is a ValueError
+        meta = {k: q[k] for k in ("id", "topic", "topic_name", "level")}
+        msg = await self._post("practice", q["text"], practice=meta)
+        return {"type": "chat_ack", "id": msg["id"]}
+
+    async def practice_score(self, practice_id: Any, answer: Any) -> dict[str, Any]:
+        """Score the candidate's answer to a practice question; the result is a chat card."""
+        if self.coach is None:
+            raise ValueError("Practice isn't available.")
+        question = next(
+            (m for m in self.messages if m["id"] == practice_id and m["role"] == "practice"), None
+        )
+        if question is None:
+            raise ValueError("Ask a practice question first.")
+        meta = question["practice"]
+        reference, text, topic = self.coach.resolve(meta["id"], question["text"], answer)
+        reply = await self._post(
+            "user", str(answer).strip(), practice={"answer_to": question["id"]}
+        )
+        answer_id = self._new_id()
+        task = asyncio.create_task(
+            self._practice(
+                reply, answer_id, reference.id if reference else None, topic, text, str(answer)
+            )
+        )
+        self._tasks[answer_id] = task
+        task.add_done_callback(lambda _t, i=answer_id: self._tasks.pop(i, None))
+        return {"type": "chat_ack", "id": reply["id"]}
+
     def stop(self, answer_id: int) -> bool:
         task = self._tasks.get(answer_id)
         if task is None or task.done():
@@ -105,15 +155,18 @@ class ChatEngine:
         return True
 
     async def clear(self) -> None:
+        """New interview: the current one stays in history, the screen starts empty."""
         for task in list(self._tasks.values()):
             task.cancel()
         self.messages.clear()
+        self.session_id = None
         await self._emit({"type": "chat_cleared"})
 
     def history(self) -> dict[str, Any]:
         private = {"ocr", "context"}
         return {
             "type": "chat_history",
+            "session_id": self.session_id,
             "messages": [{k: v for k, v in m.items() if k not in private} for m in self.messages],
         }
 
@@ -123,10 +176,21 @@ class ChatEngine:
         self._next_id += 1
         return nid
 
+    def _session(self) -> int:
+        if self.session_id is None and self.store is not None:
+            self.session_id = self.store.start()
+        return self.session_id or 0
+
+    def _save(self, msg: dict[str, Any]) -> None:
+        if self.store is not None:
+            self.store.save_message(self._session(), msg)
+
     async def _post(self, role: str, text: str, **extra: Any) -> dict[str, Any]:
         msg = {"id": self._new_id(), "role": role, "text": text, "at": self._clock()}
+        public = {k: v for k, v in extra.items() if k == "practice"}
         self.messages.append({**msg, **extra})
-        await self._emit({"type": "chat_message", **msg})
+        self._save(self.messages[-1])
+        await self._emit({"type": "chat_message", **msg, **public})
         return self.messages[-1]
 
     def _spawn(
@@ -145,8 +209,9 @@ class ChatEngine:
     def build_request(self, question: dict[str, Any]) -> ChatRequest:
         mode = self._get_mode()
         parts: list[str] = []
-        if self.profile:
-            parts.append(f"Candidate profile:\n{self.profile}")
+        profile = self._profile()
+        if profile:
+            parts.append(f"Candidate profile:\n{profile}")
         earlier = [m for m in self.messages if m["id"] < question["id"] and m.get("text")]
         if earlier:
             lines = []
@@ -184,6 +249,38 @@ class ChatEngine:
         self.messages.append(answer)
         await self._emit({"type": "chat_message", **answer})
         return answer
+
+    async def _practice(
+        self,
+        reply: dict[str, Any],
+        answer_id: int,
+        question_id: str | None,
+        topic: str,
+        question: str,
+        answer_text: str,
+    ) -> None:
+        answer = await self._open_answer(reply, answer_id)
+        started = time.monotonic()
+        assert self.coach is not None
+        try:
+            scored = await self.coach.score(
+                question_id, topic, question, answer_text, self._get_mode()
+            )
+        except asyncio.CancelledError:
+            await self._finish(answer, "stopped", "", started)
+            return
+        except LlmError as exc:
+            await self._fail(answer, str(exc))
+            return
+        except Exception:  # noqa: BLE001
+            log.exception("practice scoring failed")
+            await self._fail(answer, "Could not score the answer.")
+            return
+        answer["text"] = scored["feedback"]
+        answer["score"] = {
+            k: scored[k] for k in ("score", "covered", "missed", "feedback", "model_answer")
+        }
+        await self._finish(answer, "done", scored["engine"], started)
 
     async def _stream(self, question: dict[str, Any], answer_id: int, req: ChatRequest) -> None:
         answer = await self._open_answer(question, answer_id)
@@ -237,6 +334,7 @@ class ChatEngine:
             return
         if data.get("question"):
             question["title"] = str(data["question"]).strip()[:200]
+            self._save(question)
         answer["text"] = text[:4000]
         if solution:
             answer["solution"] = solution
@@ -264,6 +362,9 @@ class ChatEngine:
         }
         if answer.get("solution"):
             msg["solution"] = answer["solution"]
+        if answer.get("score"):
+            msg["score"] = answer["score"]
+        self._save(answer)
         if title:
             msg["title"] = title
         await self._emit(msg)
@@ -271,6 +372,7 @@ class ChatEngine:
     async def _fail(self, answer: dict[str, Any], message: str) -> None:
         answer["status"] = "error"
         answer["error"] = message
+        self._save(answer)
         await self._emit(
             {"type": "chat_error", "id": answer["id"], "message": message, "text": answer["text"]}
         )

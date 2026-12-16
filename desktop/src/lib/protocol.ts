@@ -145,7 +145,42 @@ export interface LiveAnswerMessage {
   solution?: CodeSolution;
 }
 
-export type ChatRole = "interviewer" | "user" | "assistant" | "screen";
+export type ChatRole = "interviewer" | "user" | "assistant" | "screen" | "practice";
+
+/** Practice details: on a practice question (id, topic…) or on your answer (answer_to). */
+export interface PracticeMeta {
+  id?: string;
+  topic?: string;
+  topic_name?: string;
+  level?: string;
+  answer_to?: number;
+}
+
+/** A practice answer's score, shown as a chat card. */
+export interface ChatScore {
+  score: number;
+  covered: string[];
+  missed: string[];
+  feedback: string;
+  model_answer: string;
+}
+
+export interface SessionSummary {
+  id: number;
+  started: number;
+  updated: number;
+  title: string;
+  questions: number;
+}
+
+export interface SessionDetail {
+  id: number;
+  started: number;
+  updated: number;
+  title: string;
+  messages: ChatMessage[];
+  transcript: { at: number; source: string; text: string }[];
+}
 export type ChatStatus = "streaming" | "done" | "stopped" | "error";
 
 /** One message in the interview conversation. */
@@ -161,6 +196,8 @@ export interface ChatMessage {
   error?: string;
   title?: string;
   solution?: CodeSolution;
+  practice?: PracticeMeta;
+  score?: ChatScore;
 }
 
 export type ServerMessage =
@@ -176,8 +213,12 @@ export type ServerMessage =
       ms: number;
       solution?: CodeSolution;
       title?: string;
+      score?: ChatScore;
     }
   | { type: "chat_error"; id: number; message: string; text: string }
+  | { type: "sessions"; sessions: SessionSummary[]; current: number | null; practice: TopicStat[] }
+  | ({ type: "session" } & SessionDetail)
+  | { type: "profile"; resume: string; job: string }
   | { type: "chat_cleared" }
   | { type: "chat_history"; messages: ChatMessage[] }
   | { type: "live_question"; id: number; text: string; at: number; source?: "meeting" | "screen" }
@@ -209,6 +250,13 @@ export type ClientMessage =
   | { type: "chat_stop"; id: number }
   | { type: "chat_clear" }
   | { type: "chat_history" }
+  | { type: "practice_next"; topic: string | null; level: Level | null }
+  | { type: "practice_score"; id: number; answer: string }
+  | { type: "session_list" }
+  | { type: "session_get"; id: number }
+  | { type: "session_delete"; id?: number }
+  | { type: "get_profile" }
+  | { type: "set_profile"; resume: string; job: string }
   | { type: "set_mode"; mode: AnswerMode }
   | { type: "get_state" }
   | { type: "get_config" }
@@ -365,9 +413,42 @@ export function parseServerMessage(raw: string): ServerMessage | null {
           ms: isNum(msg.ms) ? msg.ms : 0,
           ...(solution ? { solution } : {}),
           ...(isStr(msg.title) ? { title: msg.title } : {}),
+          ...(parseScore(msg.score) ? { score: parseScore(msg.score) } : {}),
         };
       }
       return null;
+    case "sessions":
+      return Array.isArray(msg.sessions)
+        ? {
+            type: "sessions",
+            sessions: (msg.sessions as SessionSummary[]).filter(
+              (x) => x && isNum(x.id) && isNum(x.started) && isNum(x.updated) && isStr(x.title) && isNum(x.questions),
+            ),
+            current: isNum(msg.current) ? msg.current : null,
+            practice: Array.isArray(msg.practice)
+              ? (msg.practice as TopicStat[]).filter((st) => st && isStr(st.topic) && isNum(st.count) && isNum(st.average))
+              : [],
+          }
+        : null;
+    case "session":
+      if (isNum(msg.id) && isNum(msg.started) && isNum(msg.updated) && isStr(msg.title) && Array.isArray(msg.messages)) {
+        return {
+          type: "session",
+          id: msg.id,
+          started: msg.started,
+          updated: msg.updated,
+          title: msg.title,
+          messages: msg.messages.map(parseChatMessage).filter((m): m is ChatMessage => m !== null),
+          transcript: Array.isArray(msg.transcript)
+            ? (msg.transcript as { at: number; source: string; text: string }[]).filter(
+                (t) => t && isNum(t.at) && isStr(t.source) && isStr(t.text),
+              )
+            : [],
+        };
+      }
+      return null;
+    case "profile":
+      return isStr(msg.resume) && isStr(msg.job) ? { type: "profile", resume: msg.resume, job: msg.job } : null;
     case "chat_error":
       return isNum(msg.id) && isStr(msg.message)
         ? { type: "chat_error", id: msg.id, message: msg.message, text: isStr(msg.text) ? msg.text : "" }
@@ -584,7 +665,29 @@ export function parseSolution(raw: unknown): CodeSolution | undefined {
   return sol.code || sol.steps.length || sol.problem ? sol : undefined;
 }
 
-const ROLES: readonly ChatRole[] = ["interviewer", "user", "assistant", "screen"];
+const ROLES: readonly ChatRole[] = ["interviewer", "user", "assistant", "screen", "practice"];
+
+export function parseScore(raw: unknown): ChatScore | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  if (!isNum(r.score)) return undefined;
+  return {
+    score: r.score,
+    covered: strList(r.covered),
+    missed: strList(r.missed),
+    feedback: isStr(r.feedback) ? r.feedback : "",
+    model_answer: isStr(r.model_answer) ? r.model_answer : "",
+  };
+}
+
+function parsePractice(raw: unknown): PracticeMeta | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const p: PracticeMeta = {};
+  for (const k of ["id", "topic", "topic_name", "level"] as const) if (isStr(r[k])) p[k] = r[k] as string;
+  if (isNum(r.answer_to)) p.answer_to = r.answer_to;
+  return Object.keys(p).length ? p : undefined;
+}
 const STATUSES: readonly ChatStatus[] = ["streaming", "done", "stopped", "error"];
 const isStatus = (v: unknown): v is ChatStatus => STATUSES.includes(v as ChatStatus);
 
@@ -601,6 +704,10 @@ export function parseChatMessage(raw: unknown): ChatMessage | null {
   if (isStr(r.title)) m.title = r.title;
   const solution = parseSolution(r.solution);
   if (solution) m.solution = solution;
+  const practice = parsePractice(r.practice);
+  if (practice) m.practice = practice;
+  const score = parseScore(r.score);
+  if (score) m.score = score;
   return m;
 }
 
@@ -626,6 +733,7 @@ export function applyChat(messages: ChatMessage[], msg: ServerMessage): ChatMess
         engine: msg.engine,
         ms: msg.ms,
         ...(msg.solution ? { solution: msg.solution } : {}),
+        ...(msg.score ? { score: msg.score } : {}),
       }));
       if (msg.title) {
         const answer = out.find((m) => m.id === msg.id);
@@ -651,4 +759,13 @@ export function liveCaption(lines: TranscriptMessage[], nowUnix: number, maxAgeS
     if (l.source === "meeting") return nowUnix - l.at <= maxAgeS ? l.text : "";
   }
   return "";
+}
+
+/** The latest practice question, and whether it has been scored yet. */
+export function pendingPractice(messages: ChatMessage[]): ChatMessage | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === "practice") return messages.some((x) => x.practice?.answer_to === m.id) ? null : m;
+  }
+  return null;
 }

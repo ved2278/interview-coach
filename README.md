@@ -73,12 +73,11 @@ The window's close button hides it to the menu bar; quit from the menu-bar icon 
 
 ## Practice coach
 
-Pick a topic and level, press **New question**, press **Start** and answer out loud: your words
-fill the answer box (or type). **Score answer** returns a score out of 10, what you covered, what
-you missed, coaching feedback and a model answer whose length follows the Short / Detailed /
-Coding switch (Coding adds exact commands or code). **History** shows your average per topic;
-delete single attempts or everything. History is a local SQLite file
-(`~/Library/Application Support/InterviewCoach/coach.db`, owner-only permissions).
+Press **Practice** in the chat header: pick a topic and level and press **New question**. The
+question appears in the chat; answer out loud (with Start Interview on) or type it, then press
+**Score answer** (or Enter while typing). The score card shows a score out of 10, what you
+covered and missed, feedback and a model answer whose length follows the Short / Detailed /
+Coding switch. Averages per topic are under **History**.
 
 AI engines, tried in order: **Mistral** (free Experiment plan, turn off data training in
 Admin → Privacy), **Groq** (free daily limit), **Claude** (optional, paid). Questions live in
@@ -100,9 +99,17 @@ answer early, **Copy** copies it, **Clear** starts a new conversation. The Short
 Coding switch sets the answer length. If a provider fails before the first word, the next one
 (Mistral, then Groq, then Claude) answers instead.
 
+**History** lists every saved interview (newest first): open one to read its conversation and
+its full transcript (everything heard from you and the meeting), or delete one or all. **New**
+starts a fresh conversation; the previous one stays in History. Everything is saved in
+`~/Library/Application Support/InterviewCoach/coach.db` (owner-only permissions).
+
+**About you** (in Settings): paste your resume and the job description once. They are stored
+only on your Mac (`profile.json`, owner-only) and sent with each question to your AI provider,
+so "tell me about yourself" and project questions use your real background.
+
 The window itself (size, position, transparency, always-on-top, screen-share visibility) is
-unchanged. The practice coach moves into the chat in a later milestone; until then its history
-and scoring stay in the backend.
+unchanged.
 
 ## Screen solver
 

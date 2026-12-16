@@ -9,6 +9,8 @@ import type {
   Level,
   LiveCard,
   ChatMessage,
+  ServerMessage,
+  SessionDetail,
   QuestionMessage,
   ScoreMessage,
   Topic,
@@ -69,6 +71,16 @@ export interface BackendView {
   /** The interview conversation, oldest first. */
   chat: ChatMessage[];
   sendChat: (text: string) => void;
+  practiceNext: (topic: string | null, level: Level | null) => void;
+  practiceScore: (practiceId: number, answer: string) => void;
+  sessions: Extract<ServerMessage, { type: "sessions" }> | null;
+  openSession: SessionDetail | null;
+  loadSessions: () => void;
+  showSession: (id: number | null) => void;
+  deleteSession: (id?: number) => void;
+  profile: { resume: string; job: string } | null;
+  loadProfile: () => void;
+  saveProfile: (resume: string, job: string) => void;
   stopAnswer: (answerId: number) => void;
   clearChat: () => void;
 }
@@ -101,6 +113,9 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
   const [live, setLive] = useState<LiveCard[]>([]);
   const [analyzing, setAnalyzing] = useState(false);
   const [chat, setChat] = useState<ChatMessage[]>([]);
+  const [sessions, setSessions] = useState<Extract<ServerMessage, { type: "sessions" }> | null>(null);
+  const [openSession, setOpenSession] = useState<SessionDetail | null>(null);
+  const [profile, setProfile] = useState<{ resume: string; job: string } | null>(null);
   const practiceRef = useRef(practice);
   practiceRef.current = practice;
   const clientRef = useRef<BackendClient | null>(null);
@@ -158,6 +173,17 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
               case "chat_cleared":
               case "chat_history":
                 setChat((messages) => applyChat(messages, msg));
+                break;
+              case "sessions":
+                setSessions(msg);
+                break;
+              case "session": {
+                const { type: _t, ...detail } = msg;
+                setOpenSession(detail);
+                break;
+              }
+              case "profile":
+                setProfile({ resume: msg.resume, job: msg.job });
                 break;
               case "screen_started":
                 setAnalyzing(true);
@@ -264,6 +290,34 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
     [send],
   );
   const sendChat = useCallback((text: string) => void send({ type: "chat_send", text }), [send]);
+  const practiceNext = useCallback(
+    (topic: string | null, level: Level | null) => void send({ type: "practice_next", topic, level }),
+    [send],
+  );
+  const practiceScore = useCallback(
+    (id: number, answer: string) => void send({ type: "practice_score", id, answer }),
+    [send],
+  );
+  const loadSessions = useCallback(() => void send({ type: "session_list" }), [send]);
+  const showSession = useCallback(
+    (id: number | null) => {
+      if (id === null) setOpenSession(null);
+      else send({ type: "session_get", id });
+    },
+    [send],
+  );
+  const deleteSession = useCallback(
+    (id?: number) => {
+      send(id === undefined ? { type: "session_delete" } : { type: "session_delete", id });
+      setOpenSession((s) => (s && (id === undefined || s.id === id) ? null : s));
+    },
+    [send],
+  );
+  const loadProfile = useCallback(() => void send({ type: "get_profile" }), [send]);
+  const saveProfile = useCallback(
+    (resume: string, job: string) => void send({ type: "set_profile", resume, job }),
+    [send],
+  );
   const stopAnswer = useCallback((id: number) => void send({ type: "chat_stop", id }), [send]);
   const clearChat = useCallback(() => void send({ type: "chat_clear" }), [send]);
   const solveScreen = useCallback(() => void send({ type: "solve_screen" }), [send]);
@@ -302,6 +356,16 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
     analyzing,
     chat,
     sendChat,
+    practiceNext,
+    practiceScore,
+    sessions,
+    openSession,
+    loadSessions,
+    showSession,
+    deleteSession,
+    profile,
+    loadProfile,
+    saveProfile,
     stopAnswer,
     clearChat,
   };
