@@ -23,3 +23,8 @@ desktop/src-tauri/gen/schemas/
 
 # macOS
 .DS_Store
+
+# Frozen backend (scripts/build-backend.sh)
+.build-backend/
+backend/dist/
+backend/build/

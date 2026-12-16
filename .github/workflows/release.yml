@@ -1,0 +1,106 @@
+name: Release (macOS app)
+
+# Builds "Interview Coach.app" and a .dmg for Intel Macs on macOS 12 (Monterey) or later.
+# - Run it by hand (Actions → Release → Run workflow): the .dmg is attached to the run.
+# - Push a tag like v0.2.0: the .dmg is also published as a GitHub Release.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  macos-intel:
+    name: Build .dmg (macOS x86_64, Monterey and later)
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    permissions:
+      contents: write # create the GitHub Release on tags
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+      PY_VERSION: "3.11.9"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Version matches the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          WANT="${GITHUB_REF_NAME#v}"
+          HAVE=$(python3 -c 'import json; print(json.load(open("desktop/src-tauri/tauri.release.conf.json"))["version"])')
+          echo "tag=$WANT config=$HAVE"
+          test "$WANT" = "$HAVE"
+
+      # The official python.org build supports macOS 10.9+, so the frozen backend runs on
+      # Monterey. (A runner's own Python may be built for a newer macOS.)
+      - name: Install Python ${{ env.PY_VERSION }} from python.org
+        run: |
+          curl -fsSL -o python.pkg "https://www.python.org/ftp/python/${PY_VERSION}/python-${PY_VERSION}-macos11.pkg"
+          pkgutil --check-signature python.pkg | tee /dev/stderr | grep -q "Python Software Foundation"
+          sudo installer -pkg python.pkg -target /
+          rm python.pkg
+
+      - name: Freeze the backend (PyInstaller) and smoke-test it
+        env:
+          PYTHON: /Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11
+        run: scripts/build-backend.sh
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - name: Install UI dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build the app and .dmg
+        working-directory: desktop
+        run: npx tauri build --config src-tauri/tauri.release.conf.json --bundles app,dmg
+
+      - name: Check every binary targets Intel and macOS 12
+        working-directory: desktop/src-tauri/target/release/bundle
+        run: |
+          APP="macos/Interview Coach.app"
+          test -x "$APP/Contents/Resources/backend/interview-coach-backend"
+          bad=0; n=0
+          while IFS= read -r -d '' f; do
+            file -b "$f" | grep -q "Mach-O" || continue
+            n=$((n+1))
+            if ! lipo -archs "$f" 2>/dev/null | grep -qw x86_64; then
+              echo "no x86_64: $f"; bad=1; continue
+            fi
+            v=$(otool -arch x86_64 -l "$f" | awk '/LC_BUILD_VERSION/{b=1} b&&/minos/{print $2; exit} /LC_VERSION_MIN_MACOSX/{m=1} m&&/version/{print $2; exit}')
+            if [ -n "$v" ] && [ "$(printf '%s\n12.0\n' "$v" | sort -V | tail -1)" != "12.0" ]; then
+              echo "needs macOS $v: $f"; bad=1
+            fi
+          done < <(find "$APP" -type f -print0)
+          echo "checked $n Mach-O files"
+          test "$bad" = 0
+          "$APP/Contents/Resources/backend/interview-coach-backend" --check-imports
+          ls -la dmg/
+
+      - name: Upload the .dmg to this run
+        uses: actions/upload-artifact@v7
+        with:
+          name: interview-coach-macos-intel
+          path: desktop/src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+      - name: Publish a GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" desktop/src-tauri/target/release/bundle/dmg/*.dmg \
+            --title "Interview Coach $GITHUB_REF_NAME" \
+            --notes "Intel Mac, macOS 12 Monterey or later. Not signed with an Apple Developer ID: on first launch, right-click the app and choose Open. See the README section \"Install the Mac app\"."

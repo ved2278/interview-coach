@@ -67,10 +67,29 @@ fn free_loopback_port() -> std::io::Result<u16> {
     Ok(listener.local_addr()?.port())
 }
 
-/// Development layout: <repo>/backend/.venv/bin/python -m app.
-/// IC_BACKEND_PYTHON overrides the interpreter. Release builds get a bundled
-/// backend binary in milestone 6.
+/// The frozen backend inside a packaged app:
+/// Interview Coach.app/Contents/Resources/backend/interview-coach-backend
+fn bundled_backend() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let bin = exe
+        .parent()? // Contents/MacOS
+        .parent()? // Contents
+        .join("Resources/backend/interview-coach-backend");
+    bin.is_file().then_some(bin)
+}
+
+/// Packaged app: the bundled backend binary. Development layout:
+/// <repo>/backend/.venv/bin/python -m app (IC_BACKEND_PYTHON overrides the interpreter).
 fn backend_command() -> Result<Command, String> {
+    if std::env::var_os("IC_BACKEND_PYTHON").is_none() {
+        if let Some(bin) = bundled_backend() {
+            let mut cmd = Command::new(&bin);
+            if let Some(dir) = bin.parent() {
+                cmd.current_dir(dir);
+            }
+            return Ok(cmd);
+        }
+    }
     let backend_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../backend");
     let python = std::env::var_os("IC_BACKEND_PYTHON")
         .map(PathBuf::from)

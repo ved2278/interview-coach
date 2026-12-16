@@ -22,7 +22,7 @@ A lightweight macOS desktop app for **DevOps / SRE interview practice**, built t
 | 3. Practice coach | 96-question bank (12 topics), spoken-answer scoring, model answers, history | **Done** |
 | 4. Screen solver | ⌘⇧2 region capture, on-device Apple Vision OCR, coding answers in the existing pane | **Done** |
 | 5. Live copilot | Interviewer question detection, single chat screen, streaming answers, typed follow-ups | **Done** |
-| 6. Package + release | Bundled backend, .dmg via GitHub Actions, GitHub Release | Planned |
+| 6. Package + release | Bundled backend (PyInstaller), .dmg via GitHub Actions, GitHub Release on tags | **Done** (first .dmg built on your first run) |
 
 ## Requirements (tested target)
 
@@ -137,6 +137,38 @@ it), then restart the app. Without it you'll see "No text found on screen".
 
 Try it with `docs/screen-test/problems.html` (8 problems in 8 languages); the verified answers
 are in `docs/screen-test/ANSWERS.md`.
+
+## Install the Mac app
+
+Interview Coach is also built as a normal Mac app (`.dmg`) for Intel Macs on macOS 12 Monterey or
+later: no Terminal, Python or Node needed to run it.
+
+1. Download `Interview Coach_<version>_x64.dmg` from the repository's **Releases** page (or from
+   the latest **Release (macOS app)** run under **Actions**).
+2. Open the `.dmg` and drag **Interview Coach** to **Applications**.
+3. First launch: the app isn't signed with a paid Apple Developer ID, so macOS says it "can't be
+   opened because Apple cannot check it". Right-click (or Control-click) the app in Applications,
+   choose **Open**, then **Open** again. You only do this once. (Terminal alternative:
+   `xattr -dr com.apple.quarantine "/Applications/Interview Coach.app"`.)
+4. Permissions, asked the first time each is needed:
+   - **Microphone**: when you press Start Interview.
+   - **Screen Recording** (for Analyze Screen): System Preferences → Security & Privacy → Privacy →
+     Screen Recording → tick **Interview Coach**, then quit and reopen the app.
+   - **Keychain**: the app may ask to use the keys you saved while developing; choose
+     **Always Allow**.
+
+The app uses the same keys (Keychain), history and About you as the development version.
+
+### Making a release
+
+1. Set the version in `desktop/src-tauri/tauri.release.conf.json` (for example `0.2.0`) and commit.
+2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
+3. The **Release (macOS app)** workflow freezes the backend with PyInstaller (python.org Python
+   3.11, macOS 12 wheels), builds the app and `.dmg` on an Intel runner, checks that every
+   binary inside supports x86_64 and macOS 12, and publishes the `.dmg` as a GitHub Release.
+   You can also run it by hand from **Actions** to get the `.dmg` without a release.
+
+To build the frozen backend locally: `PYTHON=python3.11 scripts/build-backend.sh`.
 
 ## Tests
 
