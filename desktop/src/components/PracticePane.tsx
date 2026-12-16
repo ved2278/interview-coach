@@ -93,7 +93,7 @@ function LiveAnswer({ card }: { card: LiveCard }) {
     <div className="space-y-2 text-sm" aria-label="Live answer">
       <div className="rounded-md bg-blue-50 p-2 dark:bg-blue-900/30">
         <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
-          Interviewer asked · {clockTime(card.at)}
+          {card.source === "screen" ? "From screen" : "Interviewer asked"} · {clockTime(card.at)}
         </div>
         <p className="font-medium">{card.question}</p>
       </div>

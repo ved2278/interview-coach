@@ -26,7 +26,7 @@ from tests.fakes import (
 TOKEN = "t" * 32
 
 
-def build(clips=None, missing=None, llm=None, realtime=False):
+def build(clips=None, missing=None, llm=None, realtime=False, screen=None):
     keyring = MemoryKeyring()
     factory = SourceFactory(clips, missing, realtime=realtime)
     app = create_app(
@@ -37,6 +37,7 @@ def build(clips=None, missing=None, llm=None, realtime=False):
         list_devices=devices,
         llm_engines=[llm or FakeLlm("mistral")],
         history=History(":memory:"),
+        screen=screen,
     )
     return TestClient(app), keyring, factory
 
@@ -285,3 +286,33 @@ def test_manual_ask_and_toggle():
         ws.send_text(json.dumps({"type": "reset_live"}))
         assert recv_until(ws, "live_reset")
     assert GOOD_SCORE  # practice scoring stays available alongside live answers
+
+
+def test_solve_screen_end_to_end():
+    from pathlib import Path
+
+    from tests.fakes import FakeLlm
+
+    discarded = []
+
+    async def capture():
+        return Path("fake-region.png")
+
+    screen = {
+        "capture": capture,
+        "ocr": lambda path: (
+            "Given an array of integers, return indices of two numbers that add up to target."
+        ),
+        "discard_image": discarded.append,
+    }
+    client, _, _ = build(llm=FakeLlm("mistral", LIVE_REPLY), screen=screen)
+    with client.websocket_connect(f"/ws?token={TOKEN}") as ws:
+        ws.receive_json()
+        ws.send_text(json.dumps({"type": "solve_screen"}))
+        assert recv_until(ws, "screen_started")
+        card = recv_until(ws, "live_question")
+        assert card["source"] == "screen"
+        assert card["text"].startswith("Given an array of integers")
+        answer = recv_until(ws, "live_answer")
+        assert answer["id"] == card["id"] and answer["source"] == "screen"
+    assert discarded == [Path("fake-region.png")]  # the screenshot never outlives OCR

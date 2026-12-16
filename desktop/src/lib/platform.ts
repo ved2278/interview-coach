@@ -2,7 +2,7 @@
 
 import type { BackendEndpoint } from "./client";
 
-export type ShortcutAction = "toggle" | "stop";
+export type ShortcutAction = "toggle" | "stop" | "solve";
 
 export function isTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;

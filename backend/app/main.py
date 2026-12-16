@@ -25,6 +25,7 @@ from .llm.base import LlmEngine
 from .llm.engines import ClaudeEngine, groq, mistral
 from .llm.router import LlmRouter
 from .pipeline import Pipeline, SourceFactory, device_source_factory
+from .screen.solver import ScreenSolver
 from .secrets import InvalidKey, KeyStore
 from .session import Action, Mode, Session
 from .stt.base import SttEngine
@@ -59,6 +60,7 @@ class Context:
         llm_engines: Sequence[LlmEngine] | None = None,
         history: History | None = None,
         bank: QuestionBank | None = None,
+        screen: Any = None,
     ) -> None:
         self.session = Session()
         self.hub = Hub()
@@ -95,6 +97,8 @@ class Context:
             is_busy=lambda: self.pipeline.busy("meeting"),
             get_mode=lambda: self.session.mode.value,
         )
+        # Tests pass a dict of fakes (capture/ocr/discard_image); the app uses the real ones.
+        self.screen = ScreenSolver(self.live.solve_screen, self.hub.broadcast, **(screen or {}))
 
     async def _emit(self, msg: dict[str, Any]) -> None:
         await self.hub.broadcast(msg)
@@ -132,6 +136,7 @@ def create_app(
     llm_engines: Sequence[LlmEngine] | None = None,
     history: History | None = None,
     bank: QuestionBank | None = None,
+    screen: Any = None,
 ) -> FastAPI:
     http = httpx.AsyncClient()
     ctx = Context(
@@ -143,6 +148,7 @@ def create_app(
         llm_engines=llm_engines,
         history=history,
         bank=bank,
+        screen=screen,
     )
 
     @asynccontextmanager
@@ -151,6 +157,7 @@ def create_app(
         await ctx.pipeline.stop()
         await ctx.coach.drain()
         await ctx.live.drain()
+        await ctx.screen.drain()
         if ctx.background:
             await asyncio.wait(set(ctx.background), timeout=5)
         await http.aclose()
@@ -303,6 +310,8 @@ async def handle_message(ctx: Context, raw: str) -> dict[str, Any]:
         if not ctx.live.enabled:
             ctx.live.assembler.take()
         return ctx.config_message()
+    if kind == "solve_screen":
+        return ctx.screen.start()
     if kind == "reset_live":
         ctx.live.reset()
         return {"type": "live_reset"}

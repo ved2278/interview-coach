@@ -39,11 +39,14 @@ export default function App() {
   // Latest session state for the shortcut handler, without re-subscribing.
   const stateRef = useRef(session?.state ?? "idle");
   stateRef.current = session?.state ?? "idle";
+  const solveRef = useRef(backend.solveScreen);
+  solveRef.current = backend.solveScreen;
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     onShortcut((action) => {
-      control(action === "stop" ? "stop" : toggleAction(stateRef.current));
+      if (action === "solve") solveRef.current();
+      else control(action === "stop" ? "stop" : toggleAction(stateRef.current));
     }).then((fn) => (unlisten = fn));
     return () => unlisten?.();
   }, [control]);

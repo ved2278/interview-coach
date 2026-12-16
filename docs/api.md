@@ -91,6 +91,7 @@ Meeting-audio transcripts are checked for interviewer questions automatically (o
 | `{"type":"ask_question","text":"…"}` | `{"type":"live_ack","id"}`, then the events below |
 | `{"type":"set_live","enabled":false}` | `config` (with `live_enabled`) |
 | `{"type":"reset_live"}` | `{"type":"live_reset"}` (forgets the conversation context) |
+| `{"type":"solve_screen"}` (sent by ⌘⇧2) | `{"type":"screen_started"}`; then `screen_cancelled` (Esc), `error`, or a `live_question` with `"source":"screen"` followed by `live_answer` / `live_error` |
 
 Server events: `{"type":"live_question","id","text","at","manual"}` as soon as a question is
 detected; then `{"type":"live_answer","id","question","answer","key_points":[…],"example","engine","mode"}`,

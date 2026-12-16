@@ -111,6 +111,8 @@ export interface LiveCard {
   question: string;
   at: number; // unix seconds when detected
   status: "answering" | "ready" | "error";
+  /** Where the question came from: meeting audio (default) or a screen selection. */
+  source?: "meeting" | "screen";
   answer?: string;
   key_points?: string[];
   example?: string;
@@ -130,7 +132,7 @@ export interface LiveAnswerMessage {
 
 export type ServerMessage =
   | StateMessage
-  | { type: "live_question"; id: number; text: string; at: number }
+  | { type: "live_question"; id: number; text: string; at: number; source?: "meeting" | "screen" }
   | LiveAnswerMessage
   | { type: "live_error"; id: number; message: string }
   | { type: "live_dismissed"; id: number }
@@ -150,6 +152,7 @@ export type ServerMessage =
 
 export type ClientMessage =
   | { type: "control"; action: ControlAction }
+  | { type: "solve_screen" }
   | { type: "set_mode"; mode: AnswerMode }
   | { type: "get_state" }
   | { type: "get_config" }
@@ -261,7 +264,13 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       return null;
     case "live_question":
       return isNum(msg.id) && isStr(msg.text) && isNum(msg.at)
-        ? { type: "live_question", id: msg.id, text: msg.text, at: msg.at }
+        ? {
+            type: "live_question",
+            id: msg.id,
+            text: msg.text,
+            at: msg.at,
+            ...(msg.source === "screen" ? { source: "screen" as const } : {}),
+          }
         : null;
     case "live_answer":
       if (isNum(msg.id) && isStr(msg.question) && isStr(msg.answer) && isStr(msg.engine)) {
@@ -424,7 +433,9 @@ export function applyLive(cards: LiveCard[], msg: ServerMessage): LiveCard[] {
   switch (msg.type) {
     case "live_question":
       if (cards.some((c) => c.id === msg.id)) return cards;
-      return [{ id: msg.id, question: msg.text, at: msg.at, status: "answering" as const }, ...cards].slice(
+      const card: LiveCard = { id: msg.id, question: msg.text, at: msg.at, status: "answering" };
+      if (msg.source) card.source = msg.source;
+      return [card, ...cards].slice(
         0,
         MAX_LIVE_CARDS,
       );

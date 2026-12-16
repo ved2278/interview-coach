@@ -44,6 +44,28 @@ MODE_GUIDE = {
         "in a fenced code block."
     ),
 }
+SCREEN_SYSTEM = """You help a DevOps / SRE engineer with a question or problem they selected \
+on their screen (a coding exercise, an error message, a config, a written interview question).
+The text was read by OCR and may contain recognition errors (O/0, l/1, lost symbols): \
+answer what it most likely says.
+For a coding problem: explain the approach briefly, state time and space complexity, and \
+give a complete, correct, runnable solution in the "example" field as one fenced code block \
+(use the language the problem asks for, otherwise Python). Cover edge cases in key_points.
+For an error or config: say what is wrong and give the fix as commands or config.
+For a written question: answer it the way the candidate would say it, first person, no preamble.
+Never invent personal facts. Return JSON only:
+{"is_question": <false if there is no question, task or problem in the text>,
+ "question": "<one-line summary of the question or problem>",
+ "answer": "<the explanation or spoken answer>",
+ "key_points": [<3-5 short phrases>],
+ "example": "<code, commands or config in a fenced block, or empty string>"}"""
+
+SCREEN_GUIDE = {
+    "short": "answer: 40-80 words.",
+    "detailed": "answer: 120-200 words with the reasoning and trade-offs.",
+    "coding": "answer: 2-4 sentences on the approach and complexity.",
+}
+NO_PROBLEM = "I couldn't find a question or problem in that area."
 DEDUP_WINDOW_S = 90.0
 MAX_CARDS_IN_CONTEXT = 4
 
@@ -104,18 +126,39 @@ class LiveAssistant:
         # The card itself reaches every window through the broadcast; just acknowledge.
         return {"type": "live_ack", "id": card["id"]}
 
+    async def solve_screen(self, text: str) -> dict[str, Any]:
+        """Answer a question or problem read from the screen (OCR text)."""
+        first = next((ln.strip() for ln in text.splitlines() if ln.strip()), text.strip())
+        preview = first if len(first) <= 160 else first[:157] + "…"
+        return await self._start(preview, manual=True, source="screen", body=text)
+
     # ---- answering ----------------------------------------------------------
     def _duplicate(self, text: str, now: float) -> bool:
         return any(now - at < DEDUP_WINDOW_S and similar(text, q) for at, q in self._asked)
 
-    async def _start(self, text: str, manual: bool) -> dict[str, Any]:
+    async def _start(
+        self, text: str, manual: bool, source: str = "meeting", body: str | None = None
+    ) -> dict[str, Any]:
         qid = self._next_id
         self._next_id += 1
         now = self._clock()
-        self._asked.append((now, text))
-        card = {"type": "live_question", "id": qid, "text": text, "at": now, "manual": manual}
+        if source != "screen":
+            self._asked.append((now, text))
+        card = {
+            "type": "live_question",
+            "id": qid,
+            "text": text,
+            "at": now,
+            "manual": manual,
+            "source": source,
+        }
         await self._emit(card)
-        task = asyncio.create_task(self._answer(qid, text, manual, self._get_mode()))
+        mode = self._get_mode()
+        if source == "screen":
+            req = self.build_screen_request(body or text, mode)
+        else:
+            req = self.build_request(text, mode)
+        task = asyncio.create_task(self._answer(qid, text, manual, mode, req, source))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return card
@@ -143,9 +186,22 @@ class LiveAssistant:
             SYSTEM, "\n\n".join(parts), max_tokens=max_tokens, coding=mode == "coding"
         )
 
-    async def _answer(self, qid: int, text: str, manual: bool, mode: str) -> None:
+    def build_screen_request(self, text: str, mode: str) -> ChatRequest:
+        guide = SCREEN_GUIDE.get(mode, SCREEN_GUIDE["short"])
+        prompt = f"Text read from the screen (OCR):\n```\n{text}\n```\n\n{guide}"
+        return ChatRequest(SCREEN_SYSTEM, prompt, max_tokens=1800, coding=True)
+
+    async def _answer(
+        self,
+        qid: int,
+        text: str,
+        manual: bool,
+        mode: str,
+        req: ChatRequest | None = None,
+        source: str = "meeting",
+    ) -> None:
         try:
-            raw, engine = await self.llm.complete(self.build_request(text, mode))
+            raw, engine = await self.llm.complete(req or self.build_request(text, mode))
             data = _extract_json(raw)
         except LlmError as exc:
             await self._emit({"type": "live_error", "id": qid, "message": str(exc)})
@@ -155,6 +211,9 @@ class LiveAssistant:
             await self._emit(
                 {"type": "live_error", "id": qid, "message": "Could not generate an answer."}
             )
+            return
+        if data.get("is_question") is False and source == "screen":
+            await self._emit({"type": "live_error", "id": qid, "message": NO_PROBLEM})
             return
         if data.get("is_question") is False and not manual:
             await self._emit({"type": "live_dismissed", "id": qid})
@@ -172,7 +231,8 @@ class LiveAssistant:
             if isinstance(points, list)
             else []
         )
-        self._answered.append((self._clock(), question, answer))
+        if source != "screen":
+            self._answered.append((self._clock(), question, answer))
         await self._emit(
             {
                 "type": "live_answer",
@@ -183,6 +243,7 @@ class LiveAssistant:
                 "example": str(data.get("example") or "").strip()[:4000],
                 "engine": engine,
                 "mode": mode,
+                "source": source,
             }
         )
 

@@ -59,6 +59,8 @@ export interface BackendView {
   scoreAnswer: (answer: string) => void;
   loadHistory: () => void;
   deleteHistory: (id?: number) => void;
+  /** Select a screen area; its question is answered in the lower pane. */
+  solveScreen: () => void;
 }
 
 /** Keep the newest MAX_LINES, ordered by when the speech started. */
@@ -231,6 +233,7 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
     },
     [send],
   );
+  const solveScreen = useCallback(() => void send({ type: "solve_screen" }), [send]);
   const loadHistory = useCallback(() => void send({ type: "get_history", limit: 50 }), [send]);
   const deleteHistory = useCallback(
     (id?: number) => void send(id === undefined ? { type: "delete_history" } : { type: "delete_history", id }),
@@ -258,5 +261,6 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
     scoreAnswer,
     loadHistory,
     deleteHistory,
+    solveScreen,
   };
 }

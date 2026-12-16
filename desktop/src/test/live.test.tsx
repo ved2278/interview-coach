@@ -114,3 +114,22 @@ describe("live answers in the existing pane", () => {
     expect(screen.getByText(/Pick a topic and press New question/)).toBeInTheDocument();
   });
 });
+
+describe("screen solver cards", () => {
+  it("keeps the screen source and labels the card", () => {
+    const msg = parseServerMessage(
+      '{"type":"live_question","id":7,"text":"Two Sum","at":100,"source":"screen","manual":true}',
+    );
+    expect(msg).toEqual({ type: "live_question", id: 7, text: "Two Sum", at: 100, source: "screen" });
+    const cards = applyLive([], msg!);
+    expect(cards[0].source).toBe("screen");
+    renderPane(cards);
+    expect(screen.getByText(/From screen/)).toBeInTheDocument();
+    expect(screen.queryByText(/Interviewer asked/)).toBeNull();
+  });
+
+  it("meeting questions keep their label", () => {
+    renderPane(applyLive([], q(1)));
+    expect(screen.getByText(/Interviewer asked/)).toBeInTheDocument();
+  });
+});

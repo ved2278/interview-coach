@@ -20,7 +20,7 @@ A lightweight macOS desktop app for **DevOps / SRE interview practice**, built t
 | 1. Skeleton + CI | Tauri shell, floating window, tray indicator, shortcuts, FastAPI backend, CI | **Done** |
 | 2. Audio + STT | Mic + BlackHole capture, voice detection, Deepgram / Groq / whisper.cpp, live transcript, Keychain keys | **Done** |
 | 3. Practice coach | 96-question bank (12 topics), spoken-answer scoring, model answers, history | **Done** |
-| 4. Screen solver | Region capture, Apple Vision OCR, coding answers | Planned |
+| 4. Screen solver | ⌘⇧2 region capture, on-device Apple Vision OCR, coding answers in the existing pane | **Done** |
 | 5. Live copilot | Interviewer question detection from meeting audio, automatic answers in the existing pane | **Done** |
 | 6. Package + release | Bundled backend, .dmg via GitHub Actions, GitHub Release | Planned |
 
@@ -42,7 +42,7 @@ Check a machine without changing anything: `bash scripts/doctor.sh`
 ```bash
 git clone https://github.com/ved2278/interview-coach.git
 cd interview-coach
-bash scripts/setup-dev.sh          # creates backend/.venv and desktop/node_modules, runs tests
+./scripts/setup-dev.sh          # creates backend/.venv and desktop/node_modules, runs tests
 cd desktop && npm run tauri dev    # first run compiles Rust: ~15-25 min on a 2017 Air
 ```
 
@@ -55,6 +55,7 @@ if the app crashes).
 | ⌘⇧Space | Start / Pause / Resume |
 | ⌘⇧X | Stop |
 | ⌘⇧H | Show / hide the window |
+| ⌘⇧2 | Select a screen area and answer the question in it |
 
 The window's close button hides it to the menu bar; quit from the menu-bar icon or ⌘Q.
 
@@ -93,6 +94,20 @@ technical questions, a practical example. Small talk ("can you hear me?") and re
 skipped. The Short / Detailed / Coding switch sets the answer length. Earlier questions stay
 below the newest one; **New question** returns the pane to practice. The window itself (size,
 position, transparency, always-on-top, screen-share visibility) is unchanged.
+
+## Screen solver
+
+Press **⌘⇧2** anywhere and drag over a question, coding problem, error message or config
+(the normal macOS selection crosshair; Esc cancels). Apple Vision reads the text on your Mac,
+the screenshot is deleted straight away, and only the text goes to the AI engine. The lower
+pane shows **From screen** with a one-line summary, the approach (with time and space
+complexity for coding problems), key points such as edge cases, and complete code in the
+example. The Short / Detailed / Coding switch sets the explanation length.
+
+First use: macOS asks for **Screen Recording** permission (System Preferences → Security &
+Privacy → Privacy → Screen Recording). While developing, allow **Terminal** (the app runs
+from it), then restart the app. Without it, the selection contains only the desktop and you'll
+see "No text found".
 
 ## Tests
 

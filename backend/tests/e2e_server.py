@@ -4,6 +4,7 @@ Usage: IC_TOKEN=... IC_PORT=8765 python -m tests.e2e_server
 """
 
 import itertools
+import json
 
 import numpy as np
 import uvicorn
@@ -69,6 +70,8 @@ class ScriptedLlm:
         import asyncio
 
         await asyncio.sleep(1.0)
+        if "OCR" in req.user:  # screen solver request
+            return SCREEN_SOLUTION
         if "is_question" in req.system:  # live copilot request
             q = req.user.split("question:\n")[-1].splitlines()[0]
             return LIVE.replace("QUESTION", q.replace('"', "'"))
@@ -83,6 +86,41 @@ LIVE = (
     '"example": "```bash\\naz aks nodepool scale -g rg -n old --cluster-name aks --node-count 3\\n'
     'kubectl drain aks-new-1 --ignore-daemonsets\\n```"}'
 )
+
+
+SCREEN_SOLUTION = json.dumps(
+    {
+        "is_question": True,
+        "question": "Two Sum: return indices of the two numbers that add up to target",
+        "answer": "I'd make one pass with a hash map from value to index. For each number I "
+        "check whether target minus it is already in the map. That's O(n) time and O(n) space.",
+        "key_points": [
+            "One pass, hash map",
+            "Check before inserting (same element twice)",
+            "Duplicates like [3, 3]",
+            "Return [] if no pair",
+        ],
+        "example": "```python\ndef two_sum(nums, target):\n    seen = {}\n"
+        "    for i, n in enumerate(nums):\n        if target - n in seen:\n"
+        "            return [seen[target - n], i]\n        seen[n] = i\n    return []\n```",
+    }
+)
+
+
+async def _fake_capture():
+    from pathlib import Path
+
+    return Path("e2e-region.png")
+
+
+SCREEN_FAKES = {
+    "capture": _fake_capture,
+    "ocr": lambda path: (
+        "1. Two Sum\nGiven an array of integers nums and an integer target, "
+        "return indices of the two numbers such that they add up to target."
+    ),
+    "discard_image": lambda path: None,
+}
 
 
 def factory(label, device):
@@ -103,6 +141,7 @@ def main():
         list_devices=devices,
         llm_engines=[ScriptedLlm(keys)],
         history=History(":memory:"),
+        screen=SCREEN_FAKES,
     )
     uvicorn.run(app, host="127.0.0.1", port=settings.port, log_level="warning")
 

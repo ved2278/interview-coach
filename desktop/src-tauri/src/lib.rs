@@ -177,11 +177,12 @@ pub fn run() {
                 .build(app)?;
 
             // Global shortcuts: Cmd+Shift+Space start/pause/resume, Cmd+Shift+X stop,
-            // Cmd+Shift+H show/hide the window.
+            // Cmd+Shift+H show/hide the window, Cmd+Shift+2 answer a selected screen area.
             let toggle = Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::Space);
             let stop = Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyX);
             let show = Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyH);
-            let (t, s, h) = (toggle, stop, show);
+            let solve = Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::Digit2);
+            let (t, s, h, v) = (toggle, stop, show, solve);
             app.handle().plugin(
                 tauri_plugin_global_shortcut::Builder::new()
                     .with_handler(move |app, shortcut, event| {
@@ -194,12 +195,14 @@ pub fn run() {
                             let _ = app.emit("shortcut", "stop");
                         } else if shortcut == &h {
                             toggle_window(app);
+                        } else if shortcut == &v {
+                            let _ = app.emit("shortcut", "solve");
                         }
                     })
                     .build(),
             )?;
             let shortcuts = app.global_shortcut();
-            for sc in [toggle, stop, show] {
+            for sc in [toggle, stop, show, solve] {
                 // Another app may already own a combination; keep running without it.
                 if let Err(e) = shortcuts.register(sc) {
                     eprintln!("interview-coach: shortcut {sc:?} unavailable: {e}");
