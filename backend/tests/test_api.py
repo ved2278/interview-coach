@@ -510,8 +510,9 @@ def test_live_start_failure_warns_and_toggle_and_tap_to_answer():
     from app.stt.base import AuthFailed
     from tests.fakes import FakeLlm
 
+    # Silence: nothing is detected on its own, so only the tapped question gets answered.
     client, _, _ = build(
-        {"meeting": speech_clip()},
+        {"meeting": silence(1.0)},
         missing={"you"},
         llm=FakeLlm("mistral", "An answer."),
         live_factory=lambda on_event: ScriptedLive(
@@ -535,7 +536,7 @@ def test_live_start_failure_warns_and_toggle_and_tap_to_answer():
         # tap Answer on the caption
         ws.send_text(json.dumps({"type": "ask_heard", "text": "so how do you size node pools"}))
         seen = until_all(ws, ["chat_ack", "chat_done"])
-        q = seen["chat_message"][0]
-        assert q["role"] == "interviewer" and q["id"] == seen["chat_ack"][0]["id"]
+        q = next(m for m in seen["chat_message"] if m["id"] == seen["chat_ack"][0]["id"])
+        assert q["role"] == "interviewer" and q["text"] == "so how do you size node pools"
         ws.send_text(json.dumps({"type": "ask_heard", "text": " "}))
         assert recv_until(ws, "error")["message"] == "Nothing heard to answer yet."
