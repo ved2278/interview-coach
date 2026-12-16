@@ -1,4 +1,9 @@
-"""Shortcut -> region capture -> on-device OCR -> answer card in the existing pane."""
+"""Screen analysis: capture -> on-device OCR (+ image for vision models) -> solution card.
+
+Two triggers share this pipeline:
+- the "Analyze Screen" button captures the window you were working in (one click);
+- Cmd+Shift+2 lets you drag over a region first.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +13,8 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from .capture import ScreenError, capture_region, discard
+from .capture import ScreenError, capture_front_window, capture_region, discard
+from .image import prepare_for_model
 from .ocr import recognize_text
 
 log = logging.getLogger(__name__)
@@ -16,59 +22,76 @@ log = logging.getLogger(__name__)
 MIN_TEXT_CHARS = 12
 MAX_TEXT_CHARS = 6000
 NO_TEXT = (
-    "No text found in the selected area. On first use, allow Screen Recording for the app "
+    "No text found on screen. On first use, allow Screen Recording for the app "
     "(or for Terminal while developing) in System Preferences → Security & Privacy → "
     "Privacy → Screen Recording, then restart it."
 )
+
+Analyze = Callable[[str, bytes | None, str], Awaitable[dict[str, Any]]]
+
+
+async def _region() -> tuple[Path, str] | None:
+    path = await capture_region()
+    return (path, "selected area") if path else None
 
 
 class ScreenSolver:
     def __init__(
         self,
-        solve_text: Callable[[str], Awaitable[dict[str, Any]]],
+        analyze: Analyze,
         emit: Callable[[dict[str, Any]], Awaitable[None]],
-        capture: Callable[[], Awaitable[Path | None]] = capture_region,
+        capture: Callable[[], Awaitable[tuple[Path, str] | None]] = _region,
         ocr: Callable[[Path], str] = recognize_text,
         discard_image: Callable[[Path], None] = discard,
+        capture_window: Callable[[], Awaitable[tuple[Path, str] | None]] = capture_front_window,
+        prepare: Callable[[Path], tuple[bytes, str] | None] = prepare_for_model,
     ) -> None:
-        self._solve_text = solve_text
+        self._analyze = analyze
         self._emit = emit
-        self._capture = capture
+        self._capture = {"region": capture, "window": capture_window}
         self._ocr = ocr
         self._discard = discard_image
+        self._prepare = prepare
         self._task: asyncio.Task[None] | None = None
 
     @property
     def busy(self) -> bool:
         return self._task is not None and not self._task.done()
 
-    def start(self) -> dict[str, Any]:
-        """Begin a capture in the background so the connection stays responsive."""
+    def start(self, kind: str = "region") -> dict[str, Any]:
+        """Begin in the background so the connection stays responsive."""
+        if kind not in self._capture:
+            return {"type": "error", "message": f"unknown capture kind: {kind!r}"}
         if self.busy:
-            return {"type": "warning", "message": "Already selecting a screen area."}
-        self._task = asyncio.create_task(self._run())
-        return {"type": "screen_started"}
+            return {"type": "warning", "message": "Already analyzing the screen."}
+        self._task = asyncio.create_task(self._run(kind))
+        return {"type": "screen_started", "kind": kind}
 
-    async def _run(self) -> None:
+    async def _run(self, kind: str) -> None:
         try:
-            path = await self._capture()
-            if path is None:  # Esc pressed: nothing to do
+            got = await self._capture[kind]()
+            if got is None:  # Esc pressed, or nothing captured
                 await self._emit({"type": "screen_cancelled"})
                 return
+            path, _label = got
             try:
                 text = await asyncio.to_thread(self._ocr, path)
+                image = await asyncio.to_thread(self._prepare, path)
             finally:
-                self._discard(path)
+                self._discard(path)  # the screenshot never outlives this step
             text = text.strip()
             if len(text) < MIN_TEXT_CHARS:
                 await self._emit({"type": "error", "message": NO_TEXT})
                 return
-            await self._solve_text(text[:MAX_TEXT_CHARS])
+            data, mime = image if image else (None, "image/jpeg")
+            await self._analyze(text[:MAX_TEXT_CHARS], data, mime)
         except ScreenError as exc:
             await self._emit({"type": "error", "message": str(exc)})
         except Exception:  # noqa: BLE001
-            log.exception("screen solve failed")
+            log.exception("screen analysis failed")
             await self._emit({"type": "error", "message": "Screen capture failed."})
+        finally:
+            await self._emit({"type": "screen_done"})
 
     async def drain(self, wait_s: float = 5.0) -> None:
         if self.busy and self._task is not None:

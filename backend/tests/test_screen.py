@@ -76,21 +76,79 @@ def test_capture_cancelled_returns_none_and_cleans_up(monkeypatch, tmp_path):
     assert not Path(made[0]).exists()
 
 
+# ---- window picking -------------------------------------------------------------
+def win(num, owner, pid=100, layer=0, w=1200, h=800, alpha=1.0):
+    return {
+        "kCGWindowNumber": num,
+        "kCGWindowOwnerName": owner,
+        "kCGWindowOwnerPID": pid,
+        "kCGWindowLayer": layer,
+        "kCGWindowAlpha": alpha,
+        "kCGWindowBounds": {"X": 0, "Y": 0, "Width": w, "Height": h},
+    }
+
+
+def test_pick_window_skips_ours_overlays_and_tiny_windows():
+    windows = [
+        win(1, "Interview Coach", pid=7, layer=3),  # our always-on-top window
+        win(2, "interview-coach", pid=7),  # dev binary, same pid
+        win(3, "Control Center", layer=0),
+        win(4, "Google Chrome", pid=200, w=120, h=40),  # tiny popup
+        win(5, "Google Chrome", pid=200, alpha=0.0),
+        win(6, "Google Chrome", pid=200),  # the problem page
+        win(7, "Visual Studio Code", pid=300),
+    ]
+    assert capture_mod.pick_window(windows, {7}) == (6, "Google Chrome")
+    assert capture_mod.pick_window(windows[:5], {7}) is None
+
+
+def test_capture_front_window_uses_window_id(monkeypatch, tmp_path):
+    log = tmp_path / "args"
+    script = tmp_path / "screencapture"
+    script.write_text(f'#!/bin/bash\necho "$@" > {log}\nprintf png > "${{@: -1}}"\n')
+    script.chmod(0o755)
+    monkeypatch.setattr(capture_mod.sys, "platform", "darwin")
+    monkeypatch.setattr(capture_mod, "SCREENCAPTURE", str(script))
+    got = asyncio.run(capture_mod.capture_front_window(lambda: [win(42, "Safari")]))
+    assert got is not None and got[1] == "Safari"
+    assert "-l 42" in log.read_text()
+    capture_mod.discard(got[0])
+    got = asyncio.run(capture_mod.capture_front_window(lambda: []))  # nothing suitable
+    assert got[1] == "main display" and "-m" in log.read_text()
+    capture_mod.discard(got[0])
+
+
+def test_png_size_and_prepare_without_sips(tmp_path, monkeypatch):
+    from app.screen import image
+
+    png = tmp_path / "a.png"
+    png.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + b"\x00\x00\x00\rIHDR"
+        + (2880).to_bytes(4, "big")
+        + (1800).to_bytes(4, "big")
+        + b"\x08\x02"
+    )
+    assert image.png_size(png) == (2880, 1800)
+    monkeypatch.setattr(image, "SIPS", str(tmp_path / "missing-sips"))
+    assert image.prepare_for_model(png) is None  # the AI still gets the OCR text
+
+
 # ---- solver --------------------------------------------------------------------
-def run_solver(capture_result=None, ocr_text="", ocr_error=None):
+def run_solver(capture_result=None, ocr_text="", ocr_error=None, kind="region", image=None):
     events, solved, discarded = [], [], []
 
     async def emit(msg):
         events.append(msg)
 
-    async def solve_text(text):
-        solved.append(text)
+    async def analyze(text, img, mime):
+        solved.append((text, img, mime))
         return {}
 
     async def capture():
         if isinstance(capture_result, Exception):
             raise capture_result
-        return capture_result
+        return (capture_result, "Google Chrome") if capture_result else None
 
     def ocr(path):
         if ocr_error:
@@ -98,20 +156,39 @@ def run_solver(capture_result=None, ocr_text="", ocr_error=None):
         return ocr_text
 
     async def go():
-        solver = ScreenSolver(solve_text, emit, capture, ocr, discarded.append)
-        assert solver.start() == {"type": "screen_started"}
-        assert solver.start()["type"] == "warning"  # one selection at a time
+        solver = ScreenSolver(
+            analyze,
+            emit,
+            capture=capture,
+            ocr=ocr,
+            discard_image=discarded.append,
+            capture_window=capture,
+            prepare=lambda path: image,
+        )
+        assert solver.start(kind) == {"type": "screen_started", "kind": kind}
+        assert solver.start(kind)["type"] == "warning"  # one capture at a time
         await solver.drain()
+        assert solver.start("nope")["type"] == "error"
 
     asyncio.run(go())
-    return events, solved, discarded
+    done = [e for e in events if e["type"] == "screen_done"]
+    assert len(done) == 1  # the UI always learns the capture finished
+    return [e for e in events if e["type"] != "screen_done"], solved, discarded
 
 
-def test_solver_sends_text_and_deletes_image():
+def test_solver_sends_text_and_image_then_deletes_screenshot():
     img = Path("fake.png")
-    events, solved, discarded = run_solver(img, "  Reverse a linked list in place.  ")
-    assert solved == ["Reverse a linked list in place."]
-    assert discarded == [img] and events == []
+    for kind in ("region", "window"):
+        events, solved, discarded = run_solver(
+            img, "  Reverse a linked list in place.  ", kind=kind, image=(b"jpg", "image/jpeg")
+        )
+        assert solved == [("Reverse a linked list in place.", b"jpg", "image/jpeg")]
+        assert discarded == [img] and events == []
+
+
+def test_solver_without_image_still_uses_text():
+    _, solved, _ = run_solver(Path("fake.png"), "Write a SQL query for the top 3 salaries.")
+    assert solved == [("Write a SQL query for the top 3 salaries.", None, "image/jpeg")]
 
 
 def test_solver_cancel_and_errors():
@@ -131,10 +208,20 @@ def test_solver_cancel_and_errors():
 SOLUTION = json.dumps(
     {
         "is_question": True,
-        "question": "Two Sum: indices of two numbers adding to target",
-        "answer": "Use a hash map from value to index; one pass. O(n) time, O(n) space.",
-        "key_points": ["empty array", "duplicates", "no solution"],
-        "example": "```python\ndef two_sum(nums, target):\n    seen = {}\n```",
+        "question": "Two Sum",
+        "problem": "Return indices of the two numbers that add up to target.",
+        "language": "Python",
+        "extracted_code": "class Solution:\n    def twoSum(self, nums, target):\n        pass",
+        "solution_code": "```python\nclass Solution:\n    def twoSum(self, nums, target):\n"
+        "        seen = {}\n        for i, n in enumerate(nums):\n"
+        "            if target - n in seen:\n                return [seen[target - n], i]\n"
+        "            seen[n] = i\n        return []\n```",
+        "steps": ["Walk the array once", "Store value -> index", "Look up the complement"],
+        "time_complexity": "O(n)",
+        "space_complexity": "O(n)",
+        "examples": [{"input": "nums=[2,7,11,15], target=9", "output": "[0,1]"}, "junk"],
+        "edge_cases": ["duplicates like [3,3]", "negative numbers", ""],
+        "answer": "One pass with a hash map from value to index.",
     }
 )
 
@@ -152,22 +239,44 @@ def make(reply):
     return live, events, llm
 
 
-def test_screen_text_is_solved_as_a_card():
+def test_screen_analysis_returns_structured_solution():
     live, events, llm = make(SOLUTION)
-    text = "Two Sum\nGiven an array nums and an integer target, return the indices."
+    text = "1. Two Sum\nGiven an array nums and an integer target, return the indices."
 
     async def go():
-        await live.solve_screen(text)
+        await live.solve_screen(text, b"jpegbytes", "image/jpeg")
         await live.drain()
 
     asyncio.run(go())
     q, a = events
-    assert q["type"] == "live_question" and q["source"] == "screen" and q["text"] == "Two Sum"
-    assert a["type"] == "live_answer" and a["source"] == "screen" and "two_sum" in a["example"]
+    assert q["type"] == "live_question" and q["source"] == "screen" and q["text"] == "1. Two Sum"
+    assert a["type"] == "live_answer" and a["source"] == "screen"
+    sol = a["solution"]
+    assert sol["language"] == "Python" and sol["time_complexity"] == "O(n)"
+    assert sol["code"].startswith("class Solution:") and "```" not in sol["code"]
+    assert sol["examples"] == [
+        {"input": "nums=[2,7,11,15], target=9", "output": "[0,1]", "explanation": ""}
+    ]
+    assert sol["edge_cases"] == ["duplicates like [3,3]", "negative numbers"]
     req = llm.requests[0]
     assert req.system == SCREEN_SYSTEM and text in req.user and req.coding
+    assert req.image == b"jpegbytes" and "screenshot is attached" in req.user
     # screen problems don't become interview context or block a later spoken question
     assert not live._answered and not live._asked
+
+
+def test_code_only_reply_still_shows():
+    data = json.loads(SOLUTION)
+    data["answer"] = ""
+    live, events, _ = make(json.dumps(data))
+
+    async def go():
+        await live.solve_screen("Two Sum problem text here")
+        await live.drain()
+
+    asyncio.run(go())
+    assert events[-1]["type"] == "live_answer"
+    assert events[-1]["answer"].startswith("Return indices")
 
 
 def test_screen_without_a_problem_says_so():

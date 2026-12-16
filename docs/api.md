@@ -91,12 +91,16 @@ Meeting-audio transcripts are checked for interviewer questions automatically (o
 | `{"type":"ask_question","text":"…"}` | `{"type":"live_ack","id"}`, then the events below |
 | `{"type":"set_live","enabled":false}` | `config` (with `live_enabled`) |
 | `{"type":"reset_live"}` | `{"type":"live_reset"}` (forgets the conversation context) |
-| `{"type":"solve_screen"}` (sent by ⌘⇧2) | `{"type":"screen_started"}`; then `screen_cancelled` (Esc), `error`, or a `live_question` with `"source":"screen"` followed by `live_answer` / `live_error` |
+| `{"type":"analyze_screen"}` (Analyze Screen button) | `{"type":"screen_started","kind":"window"}`; then `screen_cancelled`, `error`, or a `live_question` with `"source":"screen"` followed by `live_answer` / `live_error`; always ends with `{"type":"screen_done"}` |
+| `{"type":"solve_screen"}` (⌘⇧2) | same, with `"kind":"region"` (drag over an area first) |
 
 Server events: `{"type":"live_question","id","text","at","manual"}` as soon as a question is
 detected; then `{"type":"live_answer","id","question","answer","key_points":[…],"example","engine","mode"}`,
 `{"type":"live_error","id","message"}`, or `{"type":"live_dismissed","id"}` (the model judged it
 was not a question).
+
+A screen `live_answer` also has `"solution": {"problem","language","extracted_code","code","steps":[…],
+"time_complexity","space_complexity","examples":[{"input","output","explanation"}],"edge_cases":[…]}`.
 
 ### Transitions
 

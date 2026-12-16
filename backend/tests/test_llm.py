@@ -108,3 +108,65 @@ def test_router_falls_back_and_explains():
     assert len(first.requests) == 1
     with pytest.raises(NoModelAvailable, match="Settings"):
         run(LlmRouter([FakeLlm("mistral", configured=False)]).complete(REQ))
+
+
+IMG_REQ = ChatRequest("sys", "user", max_tokens=100, coding=True, image=b"\xff\xd8jpg")
+DATA_URI = "data:image/jpeg;base64,/9hqcGc="
+
+
+def capture_bodies(factory, statuses=(200,)):
+    seen = []
+    codes = list(statuses)
+
+    def handler(req):
+        seen.append(json.loads(req.content))
+        code = codes.pop(0) if codes else 200
+        if code != 200:
+            return httpx.Response(code, json={"error": "no"})
+        if "anthropic" in str(req.url):
+            return httpx.Response(200, json={"content": [{"type": "text", "text": "{}"}]})
+        return chat_reply("{}")
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            return await factory(c).complete(IMG_REQ)
+
+    run(go())
+    return seen
+
+
+def test_mistral_sends_screenshot_to_vision_model_as_data_uri_string():
+    body = capture_bodies(lambda c: mistral(lambda: KEY_A, c))[0]
+    assert body["model"] == "mistral-medium-2508"
+    text, image = body["messages"][1]["content"]
+    assert text == {"type": "text", "text": "user"}
+    assert image == {"type": "image_url", "image_url": DATA_URI}
+
+
+def test_groq_sends_screenshot_as_url_object():
+    body = capture_bodies(lambda c: groq(lambda: KEY_A, c))[0]
+    assert body["model"] == "qwen/qwen3.8-27b"
+    assert body["messages"][1]["content"][1]["image_url"] == {"url": DATA_URI}
+
+
+def test_claude_sends_base64_image_block():
+    body = capture_bodies(lambda c: ClaudeEngine(lambda: KEY_A, c))[0]
+    assert body["model"] == "claude-sonnet-5-5"
+    image, text = body["messages"][0]["content"]
+    assert image["source"] == {"type": "base64", "media_type": "image/jpeg", "data": "/9hqcGc="}
+    assert text == {"type": "text", "text": "user"}
+
+
+@pytest.mark.parametrize("code", [400, 404, 422])
+def test_vision_refused_falls_back_to_text_only(code):
+    # first call (vision, JSON mode) and its JSON-mode retry are refused -> text-only request
+    statuses = (code, code) if code == 400 else (code,)
+    seen = capture_bodies(lambda c: mistral(lambda: KEY_A, c), statuses)
+    last = seen[-1]
+    assert last["model"] == "codestral-latest"
+    assert last["messages"][1]["content"] == "user"
+
+
+def test_claude_vision_refused_falls_back_to_text_only():
+    seen = capture_bodies(lambda c: ClaudeEngine(lambda: KEY_A, c), (400,))
+    assert seen[-1]["messages"][0]["content"] == "user"

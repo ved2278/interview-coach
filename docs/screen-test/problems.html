@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Screen solver test problems</title>
+<style>
+ body{margin:0;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#1a1a1a;color:#eee}
+ header{display:flex;align-items:center;gap:12px;padding:8px 16px;background:#282828;border-bottom:1px solid #3a3a3a}
+ header b{font-size:14px} header span{color:#aaa;font-size:13px}
+ button{background:#3a3a3a;color:#eee;border:0;border-radius:6px;padding:5px 12px;font-size:13px;cursor:pointer}
+ main{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px;height:calc(100vh - 52px);box-sizing:border-box}
+ section{background:#262626;border-radius:8px;padding:16px 20px;overflow:auto}
+ h1{font-size:22px;margin:0 0 6px} .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;background:#2f4a3a;color:#5fd38d}
+ code{background:#333;padding:1px 5px;border-radius:4px;font-family:Menlo,monospace;font-size:13px}
+ .ex{border-left:2px solid #555;padding-left:12px;margin:10px 0;font-family:Menlo,monospace;font-size:13px;white-space:pre-wrap}
+ .note{margin-top:16px;padding:10px 12px;background:#3a2f1f;border-radius:6px;color:#f5c26b}
+ .bar{font-size:13px;color:#aaa;margin-bottom:8px} .bar b{color:#eee}
+ pre{margin:0;font:14px/1.6 Menlo,Monaco,monospace;color:#d4d4d4;white-space:pre}
+</style></head><body>
+<header><b>Screen solver test</b><span id="pos"></span><button onclick="go(-1)">◀ Prev</button><button onclick="go(1)">Next ▶</button></header>
+<main><section id="desc"></section><section><div class="bar">Language: <b id="lang"></b></div><pre id="code"></pre></section></main>
+<script>
+const P = [{"lang": "Python", "title": "1. Two Sum", "diff": "Easy", "desc": "Given an array of integers <code>nums</code> and an integer <code>target</code>, return the indices of the two numbers such that they add up to <code>target</code>. You may assume that each input has exactly one solution, and you may not use the same element twice.", "ex": [["nums = [2,7,11,15], target = 9", "[0,1]"], ["nums = [3,2,4], target = 6", "[1,2]"], ["nums = [3,3], target = 6", "[0,1]"]], "cons": ["2 &lt;= nums.length &lt;= 10<sup>4</sup>", "-10<sup>9</sup> &lt;= nums[i] &lt;= 10<sup>9</sup>"], "note": "My solution fails the second example. Fix it and make it faster.", "code": "class Solution:\n    def twoSum(self, nums: List[int], target: int) -> List[int]:\n        for i in range(len(nums)):\n            for j in range(i, len(nums)):\n                if nums[i] + nums[j] == target:\n                    return [i, j]\n        return []"}, {"lang": "Java", "title": "20. Valid Parentheses", "diff": "Easy", "desc": "Given a string <code>s</code> containing just the characters '(', ')', '{', '}', '[' and ']', determine if the input string is valid. Open brackets must be closed by the same type of brackets, in the correct order, and every close bracket has a matching open bracket.", "ex": [["s = \"()\"", "true"], ["s = \"()[]{}\"", "true"], ["s = \"(]\"", "false"], ["s = \"([])\"", "true"]], "cons": ["1 &lt;= s.length &lt;= 10<sup>4</sup>"], "note": "", "code": "class Solution {\n    public boolean isValid(String s) {\n\n    }\n}"}, {"lang": "JavaScript", "title": "56. Merge Intervals", "diff": "Medium", "desc": "Given an array of <code>intervals</code> where intervals[i] = [start<sub>i</sub>, end<sub>i</sub>], merge all overlapping intervals, and return an array of the non-overlapping intervals that cover all the intervals in the input.", "ex": [["intervals = [[1,3],[2,6],[8,10],[15,18]]", "[[1,6],[8,10],[15,18]]"], ["intervals = [[1,4],[4,5]]", "[[1,5]]"], ["intervals = [[4,7],[1,4]]", "[[1,7]]"]], "cons": ["1 &lt;= intervals.length &lt;= 10<sup>4</sup>"], "note": "", "code": "/**\n * @param {number[][]} intervals\n * @return {number[][]}\n */\nvar merge = function(intervals) {\n\n};"}, {"lang": "TypeScript", "title": "3. Longest Substring Without Repeating Characters", "diff": "Medium", "desc": "Given a string <code>s</code>, find the length of the longest substring without duplicate characters.", "ex": [["s = \"abcabcbb\"", "3"], ["s = \"bbbbb\"", "1"], ["s = \"pwwkew\"", "3"]], "cons": ["0 &lt;= s.length &lt;= 5 * 10<sup>4</sup>"], "note": "", "code": "function lengthOfLongestSubstring(s: string): number {\n\n};"}, {"lang": "C++", "title": "704. Binary Search", "diff": "Easy", "desc": "Given an array of integers <code>nums</code> sorted in ascending order and an integer <code>target</code>, return the index of target if it exists, otherwise return -1. You must write an algorithm with O(log n) runtime complexity.", "ex": [["nums = [-1,0,3,5,9,12], target = 9", "4"], ["nums = [-1,0,3,5,9,12], target = 2", "-1"]], "cons": ["1 &lt;= nums.length &lt;= 10<sup>4</sup>"], "note": "Runtime error: heap-buffer-overflow on some inputs. What is wrong?", "code": "class Solution {\npublic:\n    int search(vector<int>& nums, int target) {\n        int lo = 0, hi = nums.size();\n        while (lo <= hi) {\n            int mid = (lo + hi) / 2;\n            if (nums[mid] == target) return mid;\n            if (nums[mid] < target) lo = mid + 1;\n            else hi = mid - 1;\n        }\n        return -1;\n    }\n};"}, {"lang": "C", "title": "191. Number of 1 Bits", "diff": "Easy", "desc": "Given a positive integer <code>n</code>, write a function that returns the number of set bits in its binary representation (also known as the Hamming weight).", "ex": [["n = 11", "3"], ["n = 128", "1"], ["n = 2147483645", "30"]], "cons": ["1 &lt;= n &lt;= 2<sup>31</sup> - 1"], "note": "", "code": "int hammingWeight(int n) {\n\n}"}, {"lang": "MySQL", "title": "176. Second Highest Salary", "diff": "Medium", "desc": "Table <code>Employee</code> (id int, salary int); id is the primary key. Write a solution to find the second highest distinct salary from the Employee table. If there is no second highest salary, return null.", "ex": [["Employee = [[1,100],[2,200],[3,300]]", "SecondHighestSalary: 200"], ["Employee = [[1,100]]", "SecondHighestSalary: null"]], "cons": [], "note": "", "code": "# Write your MySQL query statement below\n"}, {"lang": "Bash", "title": "Shell: count ERROR lines per log file", "diff": "Medium", "desc": "Write a Bash script that takes a directory as its only argument and, for every <code>*.log</code> file in it, prints the number of lines containing <code>ERROR</code> followed by the file name, sorted by the count (highest first). File names may contain spaces.", "ex": [["logs/app.log (2 ERROR lines), logs/db.log (1), logs/web.log (0)", "2 app.log\n1 db.log\n0 web.log"]], "cons": [], "note": "", "code": "#!/usr/bin/env bash\n# usage: ./count_errors.sh <log-dir>\n"}];
+let i = Math.max(0, Math.min(P.length - 1, (parseInt(location.hash.slice(1)) || 1) - 1));
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+function show() {
+  const p = P[i];
+  location.hash = String(i + 1);
+  document.getElementById("pos").textContent = `Problem ${i + 1} of ${P.length}`;
+  document.getElementById("lang").textContent = p.lang;
+  document.getElementById("code").textContent = p.code;
+  document.getElementById("desc").innerHTML =
+    `<h1>${p.title}</h1><span class="tag">${p.diff}</span><p>${p.desc}</p>` +
+    p.ex.map((e, k) => `<p><b>Example ${k + 1}:</b></p><div class="ex">Input: ${esc(e[0])}\nOutput: ${esc(e[1])}</div>`).join("") +
+    (p.cons.length ? `<p><b>Constraints:</b></p><ul>${p.cons.map((c) => `<li>${c}</li>`).join("")}</ul>` : "") +
+    (p.note ? `<div class="note">${p.note}</div>` : "");
+}
+function go(d) { i = (i + d + P.length) % P.length; show(); }
+addEventListener("keydown", (e) => { if (e.key === "ArrowRight") go(1); if (e.key === "ArrowLeft") go(-1); });
+show();
+</script></body></html>

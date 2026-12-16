@@ -105,6 +105,19 @@ export interface HistoryMessage {
   stats: TopicStat[];
 }
 
+/** Structured answer to a coding problem read from the screen. */
+export interface CodeSolution {
+  problem: string;
+  language: string;
+  extracted_code: string;
+  code: string;
+  steps: string[];
+  time_complexity: string;
+  space_complexity: string;
+  examples: { input: string; output: string; explanation: string }[];
+  edge_cases: string[];
+}
+
 /** One interviewer question detected in the meeting audio, and its answer once ready. */
 export interface LiveCard {
   id: number;
@@ -118,6 +131,7 @@ export interface LiveCard {
   example?: string;
   engine?: string;
   error?: string;
+  solution?: CodeSolution;
 }
 
 export interface LiveAnswerMessage {
@@ -128,6 +142,7 @@ export interface LiveAnswerMessage {
   key_points: string[];
   example: string;
   engine: string;
+  solution?: CodeSolution;
 }
 
 export type ServerMessage =
@@ -136,6 +151,9 @@ export type ServerMessage =
   | LiveAnswerMessage
   | { type: "live_error"; id: number; message: string }
   | { type: "live_dismissed"; id: number }
+  | { type: "screen_started"; kind: string }
+  | { type: "screen_done" }
+  | { type: "screen_cancelled" }
   | ConfigMessage
   | TranscriptMessage
   | { type: "topics"; topics: Topic[]; levels: Level[] }
@@ -153,6 +171,7 @@ export type ServerMessage =
 export type ClientMessage =
   | { type: "control"; action: ControlAction }
   | { type: "solve_screen" }
+  | { type: "analyze_screen" }
   | { type: "set_mode"; mode: AnswerMode }
   | { type: "get_state" }
   | { type: "get_config" }
@@ -282,9 +301,15 @@ export function parseServerMessage(raw: string): ServerMessage | null {
           key_points: strList(msg.key_points),
           example: isStr(msg.example) ? msg.example : "",
           engine: msg.engine,
+          ...(parseSolution(msg.solution) ? { solution: parseSolution(msg.solution) } : {}),
         };
       }
       return null;
+    case "screen_started":
+      return { type: "screen_started", kind: isStr(msg.kind) ? msg.kind : "region" };
+    case "screen_done":
+    case "screen_cancelled":
+      return { type: msg.type };
     case "live_error":
       return isNum(msg.id) && isStr(msg.message) ? { type: "live_error", id: msg.id, message: msg.message } : null;
     case "live_dismissed":
@@ -450,6 +475,7 @@ export function applyLive(cards: LiveCard[], msg: ServerMessage): LiveCard[] {
               key_points: msg.key_points,
               example: msg.example,
               engine: msg.engine,
+              solution: msg.solution,
             }
           : c,
       );
@@ -460,4 +486,29 @@ export function applyLive(cards: LiveCard[], msg: ServerMessage): LiveCard[] {
     default:
       return cards;
   }
+}
+
+/** Validates the optional structured coding solution on a live answer. */
+export function parseSolution(raw: unknown): CodeSolution | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  const examples = Array.isArray(r.examples)
+    ? r.examples
+        .filter((e): e is Record<string, unknown> => !!e && typeof e === "object")
+        .map((e) => ({ input: str(e.input), output: str(e.output), explanation: str(e.explanation) }))
+        .filter((e) => e.input || e.output)
+    : [];
+  const sol: CodeSolution = {
+    problem: str(r.problem),
+    language: str(r.language),
+    extracted_code: str(r.extracted_code),
+    code: str(r.code),
+    steps: strList(r.steps),
+    time_complexity: str(r.time_complexity),
+    space_complexity: str(r.space_complexity),
+    examples,
+    edge_cases: strList(r.edge_cases),
+  };
+  return sol.code || sol.steps.length || sol.problem ? sol : undefined;
 }

@@ -310,8 +310,10 @@ async def handle_message(ctx: Context, raw: str) -> dict[str, Any]:
         if not ctx.live.enabled:
             ctx.live.assembler.take()
         return ctx.config_message()
-    if kind == "solve_screen":
-        return ctx.screen.start()
+    if kind == "solve_screen":  # Cmd+Shift+2: drag over a region first
+        return ctx.screen.start("region")
+    if kind == "analyze_screen":  # "Analyze Screen" button: the window you were working in
+        return ctx.screen.start("window")
     if kind == "reset_live":
         ctx.live.reset()
         return {"type": "live_reset"}

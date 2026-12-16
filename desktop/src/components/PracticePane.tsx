@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { PracticeView } from "../hooks/useBackend";
 import {
+  type CodeSolution,
   clockTime,
   splitCode,
   type AnswerMode,
@@ -21,6 +22,9 @@ interface Props {
   onScore: (answer: string) => void;
   onLoadHistory: () => void;
   onDeleteHistory: (id?: number) => void;
+  /** "Analyze Screen": solve the coding problem in the window you were working in. */
+  onAnalyzeScreen?: () => void;
+  analyzing?: boolean;
 }
 
 export function scoreColour(score: number): string {
@@ -88,6 +92,88 @@ function Example({ text }: { text: string }) {
   );
 }
 
+const H4 = "mb-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-500";
+const PRE = "overflow-x-auto rounded bg-neutral-900 p-2 font-mono text-xs text-neutral-100 dark:bg-black";
+
+function Solution({ sol, answer }: { sol: CodeSolution; answer?: string }) {
+  const complexity = [
+    sol.time_complexity && `Time ${sol.time_complexity}`,
+    sol.space_complexity && `Space ${sol.space_complexity}`,
+  ].filter(Boolean);
+  return (
+    <>
+      {(sol.language || complexity.length > 0) && (
+        <p className="text-xs text-neutral-600 dark:text-neutral-300" aria-label="Language and complexity">
+          {[sol.language, ...complexity].filter(Boolean).join(" · ")}
+        </p>
+      )}
+      {sol.problem && (
+        <div>
+          <h4 className={H4}>Problem</h4>
+          <p className="whitespace-pre-wrap">{sol.problem}</p>
+        </div>
+      )}
+      {sol.steps.length > 0 && (
+        <div>
+          <h4 className={H4}>Approach</h4>
+          <ol aria-label="Approach" className="list-decimal space-y-0.5 pl-5">
+            {sol.steps.map((step, i) => (
+              <li key={i}>{step}</li>
+            ))}
+          </ol>
+        </div>
+      )}
+      {sol.code && (
+        <div>
+          <h4 className={H4}>Solution{sol.language ? ` (${sol.language})` : ""}</h4>
+          <pre aria-label="Solution code" className={PRE}>
+            {sol.code}
+          </pre>
+        </div>
+      )}
+      {sol.examples.length > 0 && (
+        <div>
+          <h4 className={H4}>Example</h4>
+          <ul aria-label="Examples" className="space-y-1">
+            {sol.examples.map((ex, i) => (
+              <li key={i} className="font-mono text-xs">
+                <span className="text-neutral-500">Input:</span> {ex.input}
+                <br />
+                <span className="text-neutral-500">Output:</span> {ex.output}
+                {ex.explanation && <span className="block font-sans text-neutral-500">{ex.explanation}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {sol.edge_cases.length > 0 && (
+        <div>
+          <h4 className={H4}>Edge cases</h4>
+          <ul aria-label="Edge cases" className="space-y-0.5">
+            {sol.edge_cases.map((e) => (
+              <li key={e} className="text-emerald-700 dark:text-emerald-300">
+                ✓ {e}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {answer && (
+        <div>
+          <h4 className={H4}>How to explain it</h4>
+          <p className="whitespace-pre-wrap">{answer}</p>
+        </div>
+      )}
+      {sol.extracted_code && (
+        <details className="text-sm">
+          <summary className="cursor-pointer text-xs text-neutral-500">Code found on screen</summary>
+          <pre className={`mt-1 ${PRE}`}>{sol.extracted_code}</pre>
+        </details>
+      )}
+    </>
+  );
+}
+
 function LiveAnswer({ card }: { card: LiveCard }) {
   return (
     <div className="space-y-2 text-sm" aria-label="Live answer">
@@ -103,7 +189,13 @@ function LiveAnswer({ card }: { card: LiveCard }) {
           {card.error}
         </p>
       )}
-      {card.status === "ready" && (
+      {card.status === "ready" && card.solution && (
+        <>
+          <Solution sol={card.solution} answer={card.answer} />
+          <p className="text-[11px] text-neutral-500">answered by {card.engine}</p>
+        </>
+      )}
+      {card.status === "ready" && !card.solution && (
         <>
           <div>
             <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Answer</h4>
@@ -221,6 +313,8 @@ export function PracticePane({
   onScore,
   onLoadHistory,
   onDeleteHistory,
+  onAnalyzeScreen,
+  analyzing = false,
 }: Props) {
   const [topic, setTopic] = useState<string>("");
   const [level, setLevel] = useState<string>("");
@@ -291,6 +385,21 @@ export function PracticePane({
         >
           {showHistory ? "Back" : "History"}
         </button>
+        {onAnalyzeScreen && (
+          <button
+            type="button"
+            disabled={!connected || analyzing}
+            aria-busy={analyzing}
+            title="Solve the coding question in the window you were just using"
+            onClick={() => {
+              setShowHistory(false);
+              onAnalyzeScreen();
+            }}
+            className="rounded bg-neutral-200 px-2 py-0.5 text-xs font-medium normal-case text-neutral-900 disabled:opacity-40 dark:bg-neutral-700 dark:text-neutral-100"
+          >
+            Analyze Screen
+          </button>
+        )}
       </h2>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-2">
         {showHistory ? (

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Callable
 from typing import Any
 
@@ -34,8 +35,13 @@ class OpenAICompatible:
         get_key: Callable[[], str | None],
         client: httpx.AsyncClient,
         coding_model: str | None = None,
+        vision_model: str | None = None,
+        image_as_object: bool = True,
     ) -> None:
         self.name = name
+        self.vision_model = vision_model
+        # OpenAI/Groq take {"url": ...}; Mistral documents a plain data-URI string.
+        self.image_as_object = image_as_object
         self.label = label
         self.url = url
         self.model = model
@@ -50,11 +56,34 @@ class OpenAICompatible:
         key = self._get_key()
         if not key:
             raise NotConfigured(f"no {self.label} API key")
+        use_image = bool(req.image and self.vision_model)
+        r = await self._send(key, req, use_image)
+        if use_image and r.status_code in (400, 404, 413, 422):
+            # Vision model unavailable or image refused: answer from the OCR text alone.
+            r = await self._send(key, req, False)
+        _raise_for(r.status_code, r.headers, self.label)
+        try:
+            return str(r.json()["choices"][0]["message"]["content"] or "")
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise LlmError(f"unexpected {self.label} response") from exc
+
+    async def _send(self, key: str, req: ChatRequest, use_image: bool) -> httpx.Response:
+        if use_image and req.image:
+            url = f"data:{req.image_mime};base64,{base64.b64encode(req.image).decode()}"
+            image = {"url": url} if self.image_as_object else url
+            user: Any = [
+                {"type": "text", "text": req.user},
+                {"type": "image_url", "image_url": image},
+            ]
+            model = self.vision_model
+        else:
+            user = req.user
+            model = self.coding_model if req.coding and self.coding_model else self.model
         body: dict[str, Any] = {
-            "model": self.coding_model if req.coding and self.coding_model else self.model,
+            "model": model,
             "messages": [
                 {"role": "system", "content": req.system},
-                {"role": "user", "content": req.user},
+                {"role": "user", "content": user},
             ],
             "max_tokens": req.max_tokens,
             "temperature": 0.2,
@@ -66,11 +95,7 @@ class OpenAICompatible:
             # Some models reject JSON mode; the prompt still asks for JSON.
             body.pop("response_format")
             r = await self._post(key, body)
-        _raise_for(r.status_code, r.headers, self.label)
-        try:
-            return str(r.json()["choices"][0]["message"]["content"] or "")
-        except (KeyError, IndexError, TypeError, ValueError) as exc:
-            raise LlmError(f"unexpected {self.label} response") from exc
+        return r
 
     async def _post(self, key: str, body: dict[str, Any]) -> httpx.Response:
         try:
@@ -90,6 +115,8 @@ def mistral(get_key: Callable[[], str | None], client: httpx.AsyncClient) -> Ope
         get_key,
         client,
         coding_model="codestral-latest",
+        vision_model="mistral-medium-2508",
+        image_as_object=False,
     )
 
 
@@ -101,6 +128,7 @@ def groq(get_key: Callable[[], str | None], client: httpx.AsyncClient) -> OpenAI
         "openai/gpt-oss-120b",
         get_key,
         client,
+        vision_model="qwen/qwen3.8-27b",
     )
 
 
@@ -128,24 +156,42 @@ class ClaudeEngine:
         key = self._get_key()
         if not key:
             raise NotConfigured("no Claude API key")
-        system = req.system + ("\nRespond with a single JSON object only." if req.want_json else "")
-        try:
-            r = await self._client.post(
-                self.url,
-                headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
-                json={
-                    "model": self.coding_model if req.coding else self.model,
-                    "max_tokens": req.max_tokens,
-                    "system": system,
-                    "messages": [{"role": "user", "content": req.user}],
-                },
-                timeout=TIMEOUT,
-            )
-        except httpx.HTTPError as exc:
-            raise LlmError(f"Claude network error: {exc.__class__.__name__}") from exc
+        r = await self._send(key, req, bool(req.image))
+        if req.image and r.status_code in (400, 413, 422):
+            r = await self._send(key, req, False)
         _raise_for(r.status_code, r.headers, "Claude")
         try:
             blocks = r.json()["content"]
             return "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
         except (KeyError, TypeError, ValueError) as exc:
             raise LlmError("unexpected Claude response") from exc
+
+    async def _send(self, key: str, req: ChatRequest, use_image: bool) -> httpx.Response:
+        system = req.system + ("\nRespond with a single JSON object only." if req.want_json else "")
+        content: Any = req.user
+        if use_image and req.image:
+            content = [
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": req.image_mime,
+                        "data": base64.b64encode(req.image).decode(),
+                    },
+                },
+                {"type": "text", "text": req.user},
+            ]
+        try:
+            return await self._client.post(
+                self.url,
+                headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
+                json={
+                    "model": self.coding_model if req.coding else self.model,
+                    "max_tokens": req.max_tokens,
+                    "system": system,
+                    "messages": [{"role": "user", "content": content}],
+                },
+                timeout=TIMEOUT,
+            )
+        except httpx.HTTPError as exc:
+            raise LlmError(f"Claude network error: {exc.__class__.__name__}") from exc

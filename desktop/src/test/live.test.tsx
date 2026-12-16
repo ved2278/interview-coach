@@ -1,7 +1,14 @@
 import { render, screen } from "@testing-library/react";
 import { PracticePane } from "../components/PracticePane";
 import type { PracticeView } from "../hooks/useBackend";
-import { applyLive, MAX_LIVE_CARDS, parseServerMessage, type LiveAnswerMessage, type LiveCard } from "../lib/protocol";
+import {
+  applyLive,
+  MAX_LIVE_CARDS,
+  parseServerMessage,
+  parseSolution,
+  type LiveAnswerMessage,
+  type LiveCard,
+} from "../lib/protocol";
 
 const q = (id: number, at = 100 + id) =>
   ({ type: "live_question", id, text: `Question ${id}?`, at }) as const;
@@ -131,5 +138,81 @@ describe("screen solver cards", () => {
   it("meeting questions keep their label", () => {
     renderPane(applyLive([], q(1)));
     expect(screen.getByText(/Interviewer asked/)).toBeInTheDocument();
+  });
+});
+
+describe("Analyze Screen", () => {
+  const solution = {
+    problem: "Return indices of the two numbers that add up to target.",
+    language: "Python",
+    extracted_code: "class Solution:\n    def twoSum(self, nums, target):\n        pass",
+    code: "class Solution:\n    def twoSum(self, nums, target):\n        seen = {}",
+    steps: ["Walk the array once", "Look up the complement"],
+    time_complexity: "O(n)",
+    space_complexity: "O(n)",
+    examples: [{ input: "nums=[2,7,11,15], target=9", output: "[0,1]", explanation: "" }],
+    edge_cases: ["duplicates like [3,3]"],
+  };
+
+  function pane(props: Partial<Parameters<typeof PracticePane>[0]> = {}) {
+    return render(
+      <PracticePane
+        practice={practice}
+        live={[]}
+        connected
+        mode="short"
+        spokenAnswer=""
+        onNext={() => {}}
+        onScore={() => {}}
+        onLoadHistory={() => {}}
+        onDeleteHistory={() => {}}
+        {...props}
+      />,
+    );
+  }
+
+  it("is one extra button beside History that triggers the analysis", () => {
+    const onAnalyze = vi.fn();
+    pane({ onAnalyzeScreen: onAnalyze });
+    const buttons = screen.getAllByRole("button").map((b) => b.textContent);
+    expect(buttons).toEqual(["New question", "History", "Analyze Screen"]);
+    screen.getByRole("button", { name: "Analyze Screen" }).click();
+    expect(onAnalyze).toHaveBeenCalledTimes(1);
+  });
+
+  it("is disabled while analyzing or offline", () => {
+    const { unmount } = pane({ onAnalyzeScreen: () => {}, analyzing: true });
+    expect(screen.getByRole("button", { name: "Analyze Screen" })).toBeDisabled();
+    unmount();
+    pane({ onAnalyzeScreen: () => {}, connected: false });
+    expect(screen.getByRole("button", { name: "Analyze Screen" })).toBeDisabled();
+  });
+
+  it("parses the structured solution and ignores junk", () => {
+    expect(parseSolution(solution)).toEqual(solution);
+    expect(parseSolution({ language: "Python" })).toBeUndefined();
+    expect(parseSolution("nope")).toBeUndefined();
+    const msg = parseServerMessage(
+      JSON.stringify({ ...ans(3), solution: { ...solution, examples: [{ input: 1 }, "x"], steps: [2] } }),
+    );
+    expect(msg && msg.type === "live_answer" && msg.solution?.examples).toEqual([]);
+    expect(parseServerMessage('{"type":"screen_started","kind":"window"}')).toEqual({ type: "screen_started", kind: "window" });
+    expect(parseServerMessage('{"type":"screen_done"}')).toEqual({ type: "screen_done" });
+  });
+
+  it("shows question, language, approach, code, complexity, examples, edge cases", () => {
+    let cards = applyLive([], { type: "live_question", id: 9, text: "1. Two Sum", at: 100, source: "screen" });
+    cards = applyLive(cards, { ...ans(9), question: "Two Sum", answer: "One pass with a hash map.", solution });
+    pane({ live: cards });
+    expect(screen.getByText(/From screen/)).toBeInTheDocument();
+    expect(screen.getByText("Two Sum")).toBeInTheDocument();
+    expect(screen.getByLabelText("Language and complexity")).toHaveTextContent("Python · Time O(n) · Space O(n)");
+    expect(screen.getByRole("list", { name: "Approach" })).toHaveTextContent("Look up the complement");
+    expect(screen.getByLabelText("Solution code")).toHaveTextContent("seen = {}");
+    expect(screen.getByRole("list", { name: "Examples" })).toHaveTextContent("[0,1]");
+    expect(screen.getByRole("list", { name: "Edge cases" })).toHaveTextContent("duplicates like [3,3]");
+    expect(screen.getByText("One pass with a hash map.")).toBeInTheDocument();
+    expect(screen.getByText("Code found on screen")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Key points" })).toBeNull();
   });
 });

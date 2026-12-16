@@ -91,18 +91,31 @@ LIVE = (
 SCREEN_SOLUTION = json.dumps(
     {
         "is_question": True,
-        "question": "Two Sum: return indices of the two numbers that add up to target",
-        "answer": "I'd make one pass with a hash map from value to index. For each number I "
-        "check whether target minus it is already in the map. That's O(n) time and O(n) space.",
-        "key_points": [
-            "One pass, hash map",
-            "Check before inserting (same element twice)",
-            "Duplicates like [3, 3]",
-            "Return [] if no pair",
+        "question": "1. Two Sum",
+        "problem": "Return the indices of the two numbers that add up to target; "
+        "each input has exactly one solution and an element can't be used twice.",
+        "language": "Python",
+        "extracted_code": "class Solution:\n    def twoSum(self, nums: List[int], target: int)"
+        " -> List[int]:\n        for i in range(len(nums)):\n"
+        "            for j in range(i, len(nums)):\n",
+        "solution_code": "class Solution:\n    def twoSum(self, nums: List[int], target: int)"
+        " -> List[int]:\n        seen = {}\n        for i, n in enumerate(nums):\n"
+        "            if target - n in seen:\n                return [seen[target - n], i]\n"
+        "            seen[n] = i\n        return []",
+        "steps": [
+            "Bug: j starts at i, so the same element is used twice ([3,2,4], 6 gives [0,0]).",
+            "Walk the array once, remembering each value's index in a hash map.",
+            "For each number, check whether target - number was already seen.",
         ],
-        "example": "```python\ndef two_sum(nums, target):\n    seen = {}\n"
-        "    for i, n in enumerate(nums):\n        if target - n in seen:\n"
-        "            return [seen[target - n], i]\n        seen[n] = i\n    return []\n```",
+        "time_complexity": "O(n), one pass",
+        "space_complexity": "O(n) for the map",
+        "examples": [
+            {"input": "nums = [3,2,4], target = 6", "output": "[1,2]", "explanation": ""},
+            {"input": "nums = [3,3], target = 6", "output": "[0,1]", "explanation": ""},
+        ],
+        "edge_cases": ["Duplicates like [3,3]", "Negative numbers", "Pair at the very end"],
+        "answer": "Your loop let j equal i, so an element pairs with itself. I'd replace the "
+        "double loop with one pass and a hash map, which also makes it O(n).",
     }
 )
 
@@ -110,16 +123,18 @@ SCREEN_SOLUTION = json.dumps(
 async def _fake_capture():
     from pathlib import Path
 
-    return Path("e2e-region.png")
+    return Path("e2e-window.png"), "Google Chrome"
 
 
 SCREEN_FAKES = {
     "capture": _fake_capture,
+    "capture_window": _fake_capture,
     "ocr": lambda path: (
         "1. Two Sum\nGiven an array of integers nums and an integer target, "
         "return indices of the two numbers such that they add up to target."
     ),
     "discard_image": lambda path: None,
+    "prepare": lambda path: (b"jpg", "image/jpeg"),
 }
 
 

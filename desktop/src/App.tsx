@@ -174,6 +174,8 @@ export default function App() {
         onScore={backend.scoreAnswer}
         onLoadHistory={backend.loadHistory}
         onDeleteHistory={backend.deleteHistory}
+        onAnalyzeScreen={backend.analyzeScreen}
+        analyzing={backend.analyzing}
       />
 
       <footer className="text-[10px] leading-snug text-neutral-500">

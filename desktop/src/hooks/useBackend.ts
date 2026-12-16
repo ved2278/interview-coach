@@ -61,6 +61,10 @@ export interface BackendView {
   deleteHistory: (id?: number) => void;
   /** Select a screen area; its question is answered in the lower pane. */
   solveScreen: () => void;
+  /** One click: analyze the window you were working in. */
+  analyzeScreen: () => void;
+  /** A screen capture/analysis is in progress. */
+  analyzing: boolean;
 }
 
 /** Keep the newest MAX_LINES, ordered by when the speech started. */
@@ -89,6 +93,7 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
     history: null,
   });
   const [live, setLive] = useState<LiveCard[]>([]);
+  const [analyzing, setAnalyzing] = useState(false);
   const practiceRef = useRef(practice);
   practiceRef.current = practice;
   const clientRef = useRef<BackendClient | null>(null);
@@ -102,6 +107,7 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
         const client = new BackendClient(endpoint, {
           onStatus: (s) => {
             setStatus(s);
+            if (s !== "open") setAnalyzing(false); // a dropped connection ends any capture
             if (s === "open") {
               // Push this window's audio-source choice, then read keys/devices.
               client.send({ type: "set_sources", sources: sourcesRef.current });
@@ -136,6 +142,13 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
               case "live_error":
               case "live_dismissed":
                 setLive((cards) => applyLive(cards, msg));
+                break;
+              case "screen_started":
+                setAnalyzing(true);
+                break;
+              case "screen_done":
+              case "screen_cancelled":
+                setAnalyzing(false);
                 break;
               case "topics":
                 setPractice((p) => ({ ...p, topics: msg.topics }));
@@ -234,6 +247,9 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
     [send],
   );
   const solveScreen = useCallback(() => void send({ type: "solve_screen" }), [send]);
+  const analyzeScreen = useCallback(() => {
+    if (send({ type: "analyze_screen" })) setAnalyzing(true);
+  }, [send]);
   const loadHistory = useCallback(() => void send({ type: "get_history", limit: 50 }), [send]);
   const deleteHistory = useCallback(
     (id?: number) => void send(id === undefined ? { type: "delete_history" } : { type: "delete_history", id }),
@@ -262,5 +278,7 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
     loadHistory,
     deleteHistory,
     solveScreen,
+    analyzeScreen,
+    analyzing,
   };
 }

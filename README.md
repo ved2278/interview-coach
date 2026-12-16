@@ -97,17 +97,30 @@ position, transparency, always-on-top, screen-share visibility) is unchanged.
 
 ## Screen solver
 
-Press **⌘⇧2** anywhere and drag over a question, coding problem, error message or config
-(the normal macOS selection crosshair; Esc cancels). Apple Vision reads the text on your Mac,
-the screenshot is deleted straight away, and only the text goes to the AI engine. The lower
-pane shows **From screen** with a one-line summary, the approach (with time and space
-complexity for coding problems), key points such as edge cases, and complete code in the
-example. The Short / Detailed / Coding switch sets the explanation length.
+**Analyze Screen** (button in the lower pane, next to History): click it while a coding problem
+is open in another window (browser, editor, PDF). The app captures that window (the one you were
+just using; never Interview Coach itself) and reads its text on your Mac with Apple Vision. The
+screenshot is shrunk and sent with the text to a vision-capable AI, then deleted from disk at once.
+The lower pane shows:
+
+- the detected problem, the language, time and space complexity
+- an approach in steps, and complete solution code (bugs in on-screen code are fixed)
+- example input/output, edge cases, and a short "how to explain it"
+- the code that was found on screen (collapsed)
+
+Python, Java, JavaScript, TypeScript, C, C++, C#, Go, Rust, Kotlin, SQL, Bash and other
+languages are supported. The language comes from the code or editor on screen, then from the
+problem, else Python. **⌘⇧2** does the same for an area you drag over.
+
+AI engines with screenshots: Mistral `mistral-medium-2508`, Groq `qwen/qwen3.8-27b`, Claude.
+If a model refuses the image, the request is retried with the on-screen text only.
 
 First use: macOS asks for **Screen Recording** permission (System Preferences → Security &
-Privacy → Privacy → Screen Recording). While developing, allow **Terminal** (the app runs
-from it), then restart the app. Without it, the selection contains only the desktop and you'll
-see "No text found".
+Privacy → Privacy → Screen Recording). While developing, allow **Terminal** (the app runs from
+it), then restart the app. Without it you'll see "No text found on screen".
+
+Try it with `docs/screen-test/problems.html` (8 problems in 8 languages); the verified answers
+are in `docs/screen-test/ANSWERS.md`.
 
 ## Tests
 

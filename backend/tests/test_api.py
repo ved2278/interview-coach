@@ -288,7 +288,7 @@ def test_manual_ask_and_toggle():
     assert GOOD_SCORE  # practice scoring stays available alongside live answers
 
 
-def test_solve_screen_end_to_end():
+def test_screen_analysis_end_to_end():
     from pathlib import Path
 
     from tests.fakes import FakeLlm
@@ -296,23 +296,33 @@ def test_solve_screen_end_to_end():
     discarded = []
 
     async def capture():
-        return Path("fake-region.png")
+        return Path("fake-window.png"), "Google Chrome"
 
     screen = {
         "capture": capture,
+        "capture_window": capture,
         "ocr": lambda path: (
             "Given an array of integers, return indices of two numbers that add up to target."
         ),
         "discard_image": discarded.append,
+        "prepare": lambda path: (b"jpg", "image/jpeg"),
     }
-    client, _, _ = build(llm=FakeLlm("mistral", LIVE_REPLY), screen=screen)
+    llm = FakeLlm("mistral", LIVE_REPLY)
+    client, _, _ = build(llm=llm, screen=screen)
     with client.websocket_connect(f"/ws?token={TOKEN}") as ws:
         ws.receive_json()
-        ws.send_text(json.dumps({"type": "solve_screen"}))
-        assert recv_until(ws, "screen_started")
-        card = recv_until(ws, "live_question")
-        assert card["source"] == "screen"
-        assert card["text"].startswith("Given an array of integers")
-        answer = recv_until(ws, "live_answer")
-        assert answer["id"] == card["id"] and answer["source"] == "screen"
-    assert discarded == [Path("fake-region.png")]  # the screenshot never outlives OCR
+        for kind, msg in (("window", "analyze_screen"), ("region", "solve_screen")):
+            ws.send_text(json.dumps({"type": msg}))
+            assert recv_until(ws, "screen_started")["kind"] == kind
+            seen = {}
+            for _ in range(200):
+                msg = ws.receive_json()
+                seen.setdefault(msg["type"], msg)
+                if {"live_question", "live_answer", "screen_done"} <= seen.keys():
+                    break
+            card, answer = seen["live_question"], seen["live_answer"]
+            assert card["source"] == "screen"
+            assert card["text"].startswith("Given an array of integers")
+            assert answer["id"] == card["id"] and answer["source"] == "screen"
+    assert discarded == [Path("fake-window.png")] * 2  # screenshots never outlive OCR
+    assert all(req.image == b"jpg" for req in llm.requests)

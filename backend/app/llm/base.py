@@ -19,6 +19,8 @@ class ChatRequest:
     max_tokens: int = 1200
     want_json: bool = True
     coding: bool = False  # lets an engine pick a code-specialised model
+    image: bytes | None = None  # optional screenshot for vision-capable models
+    image_mime: str = "image/jpeg"
 
 
 class LlmEngine(Protocol):

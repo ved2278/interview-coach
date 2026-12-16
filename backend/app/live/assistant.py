@@ -44,26 +44,45 @@ MODE_GUIDE = {
         "in a fenced code block."
     ),
 }
-SCREEN_SYSTEM = """You help a DevOps / SRE engineer with a question or problem they selected \
-on their screen (a coding exercise, an error message, a config, a written interview question).
-The text was read by OCR and may contain recognition errors (O/0, l/1, lost symbols): \
-answer what it most likely says.
-For a coding problem: explain the approach briefly, state time and space complexity, and \
-give a complete, correct, runnable solution in the "example" field as one fenced code block \
-(use the language the problem asks for, otherwise Python). Cover edge cases in key_points.
-For an error or config: say what is wrong and give the fix as commands or config.
-For a written question: answer it the way the candidate would say it, first person, no preamble.
-Never invent personal facts. Return JSON only:
-{"is_question": <false if there is no question, task or problem in the text>,
- "question": "<one-line summary of the question or problem>",
- "answer": "<the explanation or spoken answer>",
- "key_points": [<3-5 short phrases>],
- "example": "<code, commands or config in a fenced block, or empty string>"}"""
+SCREEN_SYSTEM = """You are an expert software engineer helping a candidate with a coding \
+question or technical problem shown on their screen (LeetCode/HackerRank-style problems, an \
+editor with code, a failing test, an error, a SQL task, a shell task, a config).
+You get the on-screen text read by OCR (accurate characters, but symbols like O/0, l/1, \
+brackets or indentation may be off) and, when available, the screenshot itself (layout, \
+which code belongs to which panel). Use both.
+Do this:
+1. Find the main question or problem and its requirements, constraints and given examples. \
+Ignore browser chrome, menus, ads and unrelated panels.
+2. Copy any code already on screen (starter code, the candidate's attempt, a function \
+signature) into extracted_code, fixing obvious OCR errors.
+3. Pick the language: the language of the code on screen or the editor's selected language; \
+otherwise the one the problem asks for; otherwise Python. Supports Python, Java, JavaScript, \
+TypeScript, C, C++, C#, Go, Rust, Kotlin, Swift, Ruby, PHP, SQL, Bash and others.
+4. Write the best correct solution: keep the given function/class signature exactly; if the \
+on-screen code has bugs, fix them; prefer the optimal algorithm; make it complete and \
+runnable (imports, includes), with no placeholder comments. For SQL use standard SQL unless \
+a dialect is shown. For Bash, make it safe (quote variables, set -euo pipefail when apt).
+5. Check it against every example on screen before answering.
+Return JSON only:
+{"is_question": <false if there is no question, task or code problem on screen>,
+ "question": "<short title of the problem>",
+ "problem": "<the requirements in 1-3 sentences>",
+ "language": "<language name>",
+ "extracted_code": "<code visible on screen, or empty string>",
+ "solution_code": "<complete solution code, no markdown fences>",
+ "steps": [<3-7 short steps explaining the approach>],
+ "time_complexity": "<e.g. O(n log n), with a few words why>",
+ "space_complexity": "<e.g. O(n)>",
+ "examples": [{"input": "...", "output": "...", "explanation": "<optional, short>"}],
+ "edge_cases": [<3-6 edge cases the solution handles>],
+ "answer": "<2-4 sentences the candidate can say to explain the solution>"}
+For a non-coding technical question, leave the code fields empty, fill answer, steps and \
+edge_cases where useful."""
 
 SCREEN_GUIDE = {
-    "short": "answer: 40-80 words.",
-    "detailed": "answer: 120-200 words with the reasoning and trade-offs.",
-    "coding": "answer: 2-4 sentences on the approach and complexity.",
+    "short": "Keep steps short; answer in 2-3 sentences.",
+    "detailed": "Explain each step with the reasoning and trade-offs; answer in 4-6 sentences.",
+    "coding": "Focus on the code; steps may be terse.",
 }
 NO_PROBLEM = "I couldn't find a question or problem in that area."
 DEDUP_WINDOW_S = 90.0
@@ -126,18 +145,25 @@ class LiveAssistant:
         # The card itself reaches every window through the broadcast; just acknowledge.
         return {"type": "live_ack", "id": card["id"]}
 
-    async def solve_screen(self, text: str) -> dict[str, Any]:
-        """Answer a question or problem read from the screen (OCR text)."""
+    async def solve_screen(
+        self, text: str, image: bytes | None = None, image_mime: str = "image/jpeg"
+    ) -> dict[str, Any]:
+        """Analyze a question or coding problem read from the screen (OCR text + screenshot)."""
         first = next((ln.strip() for ln in text.splitlines() if ln.strip()), text.strip())
         preview = first if len(first) <= 160 else first[:157] + "…"
-        return await self._start(preview, manual=True, source="screen", body=text)
+        req = self.build_screen_request(text, self._get_mode(), image, image_mime)
+        return await self._start(preview, manual=True, source="screen", req=req)
 
     # ---- answering ----------------------------------------------------------
     def _duplicate(self, text: str, now: float) -> bool:
         return any(now - at < DEDUP_WINDOW_S and similar(text, q) for at, q in self._asked)
 
     async def _start(
-        self, text: str, manual: bool, source: str = "meeting", body: str | None = None
+        self,
+        text: str,
+        manual: bool,
+        source: str = "meeting",
+        req: ChatRequest | None = None,
     ) -> dict[str, Any]:
         qid = self._next_id
         self._next_id += 1
@@ -154,10 +180,7 @@ class LiveAssistant:
         }
         await self._emit(card)
         mode = self._get_mode()
-        if source == "screen":
-            req = self.build_screen_request(body or text, mode)
-        else:
-            req = self.build_request(text, mode)
+        req = req or self.build_request(text, mode)
         task = asyncio.create_task(self._answer(qid, text, manual, mode, req, source))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -186,10 +209,20 @@ class LiveAssistant:
             SYSTEM, "\n\n".join(parts), max_tokens=max_tokens, coding=mode == "coding"
         )
 
-    def build_screen_request(self, text: str, mode: str) -> ChatRequest:
+    def build_screen_request(
+        self, text: str, mode: str, image: bytes | None = None, image_mime: str = "image/jpeg"
+    ) -> ChatRequest:
         guide = SCREEN_GUIDE.get(mode, SCREEN_GUIDE["short"])
-        prompt = f"Text read from the screen (OCR):\n```\n{text}\n```\n\n{guide}"
-        return ChatRequest(SCREEN_SYSTEM, prompt, max_tokens=1800, coding=True)
+        shot = "The screenshot is attached." if image else "No screenshot: use the OCR text."
+        prompt = f"Text read from the screen (OCR):\n```\n{text}\n```\n\n{shot}\n{guide}"
+        return ChatRequest(
+            SCREEN_SYSTEM,
+            prompt,
+            max_tokens=3000,
+            coding=True,
+            image=image,
+            image_mime=image_mime,
+        )
 
     async def _answer(
         self,
@@ -219,6 +252,8 @@ class LiveAssistant:
             await self._emit({"type": "live_dismissed", "id": qid})
             return
         answer = str(data.get("answer", "")).strip()
+        if not answer and source == "screen" and str(data.get("solution_code") or "").strip():
+            answer = str(data.get("problem") or "Solution below.").strip()
         if not answer:
             await self._emit(
                 {"type": "live_error", "id": qid, "message": "the AI model returned no answer"}
@@ -231,6 +266,7 @@ class LiveAssistant:
             if isinstance(points, list)
             else []
         )
+        solution = _solution(data) if source == "screen" else None
         if source != "screen":
             self._answered.append((self._clock(), question, answer))
         await self._emit(
@@ -244,6 +280,7 @@ class LiveAssistant:
                 "engine": engine,
                 "mode": mode,
                 "source": source,
+                **({"solution": solution} if solution else {}),
             }
         )
 
@@ -257,3 +294,47 @@ class LiveAssistant:
     async def drain(self, wait_s: float = 5.0) -> None:
         if self._tasks:
             await asyncio.wait(set(self._tasks), timeout=wait_s)
+
+
+def _text(value: Any, limit: int) -> str:
+    return str(value or "").strip()[:limit]
+
+
+def _strip_fences(code: str) -> str:
+    """Models sometimes wrap code in ``` fences despite being asked not to."""
+    lines = code.strip().splitlines()
+    if len(lines) >= 2 and lines[0].startswith("```") and lines[-1].strip() == "```":
+        lines = lines[1:-1]
+    return "\n".join(lines)
+
+
+def _list(value: Any, limit: int, size: int = 200) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [_text(v, size) for v in value if _text(v, size)][:limit]
+
+
+def _solution(data: dict[str, Any]) -> dict[str, Any] | None:
+    """The structured coding solution, when the model returned one."""
+    examples = []
+    for ex in data.get("examples") or []:
+        if isinstance(ex, dict) and (ex.get("input") or ex.get("output")):
+            examples.append(
+                {
+                    "input": _text(ex.get("input"), 600),
+                    "output": _text(ex.get("output"), 600),
+                    "explanation": _text(ex.get("explanation"), 300),
+                }
+            )
+    sol = {
+        "problem": _text(data.get("problem"), 1000),
+        "language": _text(data.get("language"), 40),
+        "extracted_code": _strip_fences(_text(data.get("extracted_code"), 8000)),
+        "code": _strip_fences(_text(data.get("solution_code"), 12000)),
+        "steps": _list(data.get("steps"), 8, 300),
+        "time_complexity": _text(data.get("time_complexity"), 160),
+        "space_complexity": _text(data.get("space_complexity"), 160),
+        "examples": examples[:4],
+        "edge_cases": _list(data.get("edge_cases"), 8),
+    }
+    return sol if (sol["code"] or sol["steps"] or sol["problem"]) else None
