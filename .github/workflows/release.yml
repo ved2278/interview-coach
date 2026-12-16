@@ -87,6 +87,7 @@ jobs:
           echo "checked $n Mach-O files"
           test "$bad" = 0
           "$APP/Contents/Resources/backend/interview-coach-backend" --check-imports
+          "$APP/Contents/Resources/backend/interview-coach-backend" --check-tls
           ls -la dmg/
 
       - name: Upload the .dmg to this run

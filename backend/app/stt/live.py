@@ -13,6 +13,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import ssl
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 from urllib.parse import urlencode
@@ -57,12 +58,28 @@ class Conn(Protocol):
 Connect = Callable[[str, dict[str, str]], Awaitable[Conn]]
 
 
+def tls_context() -> ssl.SSLContext:
+    """Verify servers against certifi's CA list (the same list httpx uses).
+
+    The packaged app's Python has no system CA list configured, so the default context
+    would reject every certificate (SSLCertVerificationError).
+    """
+    import certifi
+
+    return ssl.create_default_context(cafile=certifi.where())
+
+
 async def websocket_connect(url: str, headers: dict[str, str]) -> Conn:
     from websockets.asyncio.client import connect
     from websockets.exceptions import InvalidStatus
 
     try:
-        return await connect(url, additional_headers=headers, open_timeout=CONNECT_TIMEOUT_S)
+        return await connect(
+            url,
+            additional_headers=headers,
+            open_timeout=CONNECT_TIMEOUT_S,
+            ssl=tls_context(),
+        )
     except InvalidStatus as exc:
         status = exc.response.status_code
         if status in (401, 403):

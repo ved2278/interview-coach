@@ -170,8 +170,9 @@ The app uses the same keys (Keychain), history and About you as the development 
 
 ### Making a release
 
-1. Set the version in `desktop/src-tauri/tauri.release.conf.json` (for example `0.2.0`) and commit.
-2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
+1. Set the version in `desktop/src-tauri/tauri.release.conf.json`, `backend/pyproject.toml` and
+   `backend/app/__init__.py` (for example `0.3.1`) and commit.
+2. Tag and push: `git tag v0.3.1 && git push origin v0.3.1`.
 3. The **Release (macOS app)** workflow freezes the backend with PyInstaller (python.org Python
    3.11, macOS 12 wheels), builds the app and `.dmg` on an Intel runner, checks that every
    binary inside supports x86_64 and macOS 12, and publishes the `.dmg` as a GitHub Release.

@@ -207,3 +207,25 @@ def test_pcm16_clips():
         32767,
         -32767,
     ]
+
+
+def test_websocket_uses_certifi_ca_list(monkeypatch):
+    """The packaged app has no system CA list: the live WebSocket must bring its own."""
+    import ssl
+
+    import websockets.asyncio.client as ws_client
+
+    from app.stt import live as live_mod
+
+    captured = {}
+
+    async def fake_connect(url, **kwargs):
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(ws_client, "connect", fake_connect)
+    asyncio.run(live_mod.websocket_connect("wss://api.deepgram.com/v1/listen", {"a": "b"}))
+    ctx = captured["ssl"]
+    assert isinstance(ctx, ssl.SSLContext) and ctx.verify_mode == ssl.CERT_REQUIRED
+    assert ctx.check_hostname and ctx.cert_store_stats()["x509_ca"] > 50
+    assert captured["additional_headers"] == {"a": "b"}

@@ -83,6 +83,10 @@ PY
 if [ "$(uname)" = "Darwin" ]; then
   # Apple Vision / Quartz bindings must be inside the bundle for Analyze Screen.
   "$BIN" --check-imports
+  # Live captions: the bundle must verify Deepgram's TLS certificate on its own.
+  "$BIN" --check-tls
+else
+  "$BIN" --check-tls --offline
 fi
 du -sh "$BACKEND/dist/interview-coach-backend"
 echo "==> Done: $BACKEND/dist/interview-coach-backend/"

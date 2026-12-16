@@ -13,9 +13,28 @@ def _check_imports() -> int:
     return 0
 
 
+def _check_tls(online: bool) -> int:
+    """Build check: the bundle can verify TLS certificates (Deepgram live WebSocket)."""
+    import socket
+
+    from app.stt.live import tls_context
+
+    ctx = tls_context()
+    cas = ctx.cert_store_stats()["x509_ca"]
+    assert cas > 50, f"only {cas} CA certificates loaded"
+    print(f"TLS ok: {cas} CA certificates")
+    if online:
+        with socket.create_connection(("api.deepgram.com", 443), timeout=10) as raw:
+            with ctx.wrap_socket(raw, server_hostname="api.deepgram.com") as tls:
+                print(f"TLS handshake with api.deepgram.com ok ({tls.version()})")
+    return 0
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--check-imports"]:
         raise SystemExit(_check_imports())
+    if sys.argv[1:2] == ["--check-tls"]:
+        raise SystemExit(_check_tls(online="--offline" not in sys.argv))
     from app.__main__ import main
 
     raise SystemExit(main())
