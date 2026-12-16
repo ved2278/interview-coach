@@ -92,6 +92,15 @@ second of quiet), it is posted in the chat at once and the answer streams in bel
 word, as Markdown with key points and code blocks. Small talk and repeats within 90 seconds are
 skipped; a one-line live caption above the input shows what is being heard.
 
+**Live captions (faster answers, on by default):** with a Deepgram key, the meeting audio is
+streamed to Deepgram's live API while you listen, so the caption fills in word by word and a
+question is posted as soon as the interviewer stops: right away when it ends in "?", otherwise
+after about a second of silence (previously about 2.5 to 3 seconds). If the live stream can't
+start or drops, the app switches back to the standard transcription by itself. Tap **Answer**
+next to the caption to answer what it shows when a question wasn't picked up. Turn streaming
+off in Settings (Speech) if you'd rather send only speech segments; it uses a little more
+Deepgram credit because the whole meeting audio is streamed.
+
 Type in the box at the bottom (Enter sends, Shift+Enter adds a line) to ask anything the
 detection missed, or to follow up on the last answer ("shorter", "add a Terraform example",
 "now in Java"): spoken, typed and on-screen questions share one history. **Stop** ends an

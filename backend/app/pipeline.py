@@ -19,11 +19,13 @@ from .audio.devices import MEETING_DEVICE_DEFAULT, AudioUnavailable, list_input_
 from .audio.pcm import rms_dbfs
 from .audio.vad import EnergyVad, Segment
 from .stt.base import SttError
+from .stt.live import LiveTranscriber, OnEvent
 from .stt.router import SttRouter
 
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
 Tick = Callable[[bool], Awaitable[None]]
 SourceFactory = Callable[[str, str | None], AudioSource]
+LiveFactory = Callable[[OnEvent], LiveTranscriber]
 
 LABELS = ("you", "meeting")
 ERROR_REPEAT_S = 30.0
@@ -63,6 +65,7 @@ class Pipeline:
         level_interval: float = 0.25,
         max_parallel: int = 2,
         on_tick: Tick | None = None,
+        live_factory: LiveFactory | None = None,
     ) -> None:
         self.router = router
         self._emit = emit
@@ -86,6 +89,10 @@ class Pipeline:
         self.dropped_chunks = 0
         self._on_tick = on_tick
         self._in_flight: dict[str, int] = {}
+        # Meeting audio streamed live to Deepgram (words while the interviewer talks).
+        self._live_factory = live_factory
+        self.live_enabled = True
+        self._live: dict[str, LiveTranscriber] = {}
 
     @property
     def running(self) -> bool:
@@ -93,8 +100,15 @@ class Pipeline:
 
     def busy(self, label: str) -> bool:
         """Is this source mid-sentence or still being transcribed?"""
+        live = self._live.get(label)
+        if live is not None:
+            return live.speaking
         vad = self._vads.get(label)
         return bool(vad is not None and vad.in_speech) or self._in_flight.get(label, 0) > 0
+
+    @property
+    def live_active(self) -> bool:
+        return "meeting" in self._live
 
     def set_sources(self, cfg: dict[str, Any]) -> None:
         for label in LABELS:
@@ -130,8 +144,21 @@ class Pipeline:
         self._sources = started
         self._vads = {s.label: self._vad_factory() for s in started}
         self._t0 = self._clock()
+        if self._live_factory is not None and self.live_enabled and "meeting" in self._vads:
+            live = self._live_factory(lambda ev: self._on_live("meeting", ev))
+            try:
+                await live.start()
+            except SttError as exc:
+                if "no Deepgram API key" not in str(exc):
+                    warnings.append(
+                        f"Live captions unavailable ({exc}); using standard transcription."
+                    )
+            else:
+                self._live["meeting"] = live
         self._tasks = set()
-        self._consumer = asyncio.create_task(self._consume(self._queue, self._vads, self._tasks))
+        self._consumer = asyncio.create_task(
+            self._consume(self._queue, self._vads, self._tasks, self._live)
+        )
         return warnings
 
     def _offer(self, label: str, chunk: np.ndarray) -> None:
@@ -147,12 +174,17 @@ class Pipeline:
         queue: asyncio.Queue[tuple[str | None, np.ndarray | None]],
         vads: dict[str, EnergyVad],
         tasks: set[asyncio.Task[None]],
+        lives: dict[str, LiveTranscriber],
     ) -> None:
         while True:
             label, chunk = await queue.get()
             if label is None or chunk is None:
                 return
             await self._maybe_level(label, chunk)
+            live = lives.get(label)
+            if live is not None:
+                live.send(chunk)
+                continue
             vad = vads.get(label)
             if vad is None:
                 continue
@@ -160,6 +192,31 @@ class Pipeline:
                 self._spawn(label, seg, tasks)
             if self._on_tick is not None:
                 await self._on_tick(False)
+
+    async def _on_live(self, label: str, ev: dict[str, Any]) -> None:
+        kind = ev.get("kind")
+        if kind == "interim":
+            await self._emit({"type": "caption", "source": label, "text": ev["text"]})
+        elif kind == "final":
+            await self._emit(
+                {
+                    "type": "transcript",
+                    "source": label,
+                    "text": ev["text"],
+                    "engine": "deepgram-live",
+                    "at": round(self._t0 + ev["start"], 3),
+                    "duration": round(ev["duration"], 2),
+                }
+            )
+            if self._on_tick is not None:
+                await self._on_tick(False)  # a question ending in "?" is answered at once
+        elif kind == "pause" and self._on_tick is not None:
+            await self._on_tick(True)  # 1 s without words: the interviewer has finished
+        elif kind == "error":
+            # Keep going with the segment-by-segment transcription for the rest of the session.
+            self._live.pop(label, None)
+            self._vads.setdefault(label, self._vad_factory())
+            await self._error(f"{ev['message']}. Switched to standard transcription.")
 
     async def _maybe_level(self, label: str, chunk: np.ndarray) -> None:
         now = self._clock()
@@ -216,12 +273,15 @@ class Pipeline:
         self._sources = []
         queue, consumer, vads, tasks = self._queue, self._consumer, self._vads, self._tasks
         self._queue, self._consumer, self._vads, self._tasks = None, None, {}, set()
+        lives, self._live = self._live, {}
 
         async def drain() -> None:
             if queue is not None:
                 await queue.put((None, None))
             if consumer is not None:
                 await consumer
+            for live in lives.values():
+                await live.close()  # the last words of the meeting audio
             for label, vad in vads.items():
                 for seg in vad.flush():
                     self._spawn(label, seg, tasks)

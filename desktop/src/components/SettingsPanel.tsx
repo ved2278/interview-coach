@@ -13,6 +13,7 @@ interface Props {
   profile?: { resume: string; job: string } | null;
   onLoadProfile?: () => void;
   onSaveProfile?: (resume: string, job: string) => void;
+  onLiveStt?: (enabled: boolean) => void;
 }
 
 const LIMIT = 20000;
@@ -190,6 +191,7 @@ export function SettingsPanel({
   profile = null,
   onLoadProfile,
   onSaveProfile,
+  onLiveStt,
 }: Props) {
   const devices = config?.devices ?? [];
   const engineNote = (name: string): string | null => {
@@ -242,6 +244,24 @@ export function SettingsPanel({
       <p className="text-[11px] text-neutral-500">
         Speech: Deepgram first, then Groq, then offline Whisper if installed.
       </p>
+      {config && onLiveStt && (
+        <label className="flex items-start gap-2 text-xs">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={config.live_stt}
+            onChange={(e) => onLiveStt(e.target.checked)}
+          />
+          <span>
+            <span className="font-medium">Live captions (faster answers)</span>
+            <span className="block text-[11px] text-neutral-500">
+              Streams the meeting audio to Deepgram while you're listening, so questions appear about 1–2 s
+              sooner. Uses a little more Deepgram credit. Applies from the next Start Interview.
+              {config.live_stt_active ? " Active now." : ""}
+            </span>
+          </span>
+        </label>
+      )}
 
       <h3 className="pt-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">AI answer keys</h3>
       {AI.map((p) => (

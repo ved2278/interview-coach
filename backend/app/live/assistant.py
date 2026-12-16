@@ -120,6 +120,11 @@ class LiveAssistant:
         self._tasks: set[asyncio.Task[None]] = set()
 
     # ---- inputs -------------------------------------------------------------
+    def mark_asked(self, text: str) -> None:
+        """A question answered on request; detection skips it if it is heard again."""
+        self._asked.append((self._clock(), text))
+        self.assembler.take()  # the tapped words are handled; start the next question fresh
+
     async def on_transcript(self, msg: dict[str, Any]) -> None:
         source, text = msg.get("source"), str(msg.get("text", "")).strip()
         if not text:

@@ -25,6 +25,8 @@ const config: ConfigMessage = {
   devices: ["Built-in Microphone", "BlackHole 2ch"],
   audio_error: null,
   sources: DEFAULT_SETTINGS.sources,
+  live_stt: true,
+  live_stt_active: false,
 };
 
 describe("milestone 2 protocol", () => {

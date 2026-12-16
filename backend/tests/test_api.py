@@ -26,7 +26,7 @@ from tests.fakes import (
 TOKEN = "t" * 32
 
 
-def build(clips=None, missing=None, llm=None, realtime=False, screen=None):
+def build(clips=None, missing=None, llm=None, realtime=False, screen=None, live_factory=None):
     keyring = MemoryKeyring()
     factory = SourceFactory(clips, missing, realtime=realtime)
     app = create_app(
@@ -38,6 +38,7 @@ def build(clips=None, missing=None, llm=None, realtime=False, screen=None):
         llm_engines=[llm or FakeLlm("mistral")],
         history=History(":memory:"),
         screen=screen,
+        live_factory=live_factory,
     )
     return TestClient(app), keyring, factory
 
@@ -408,3 +409,133 @@ def test_practice_sessions_and_profile_over_websocket():
         assert "history" in recv_until(ws, "error")["message"]
         ws.send_text(json.dumps({"type": "session_delete", "id": listed["current"]}))
         assert recv_until(ws, "sessions")["sessions"] == []
+
+
+class ScriptedLive:
+    """Stands in for Deepgram live: plays scripted events once audio arrives."""
+
+    instances = []
+
+    def __init__(self, on_event, script, fail_start=None):
+        self.on_event, self.script, self.fail_start = on_event, list(script), fail_start
+        self.chunks = 0
+        self.closed = False
+        self.speaking = False
+        ScriptedLive.instances.append(self)
+
+    async def start(self):
+        if self.fail_start:
+            raise self.fail_start
+
+    def send(self, chunk):
+        import asyncio
+
+        self.chunks += 1
+        if self.chunks == 3:
+            asyncio.get_running_loop().create_task(self._play())
+
+    async def _play(self):
+        for ev in self.script:
+            await self.on_event(ev)
+
+    async def close(self):
+        self.closed = True
+
+
+LIVE_SCRIPT = [
+    {"kind": "interim", "text": "How would you"},
+    {"kind": "interim", "text": "How would you roll back a failed upgrade"},
+    {
+        "kind": "final",
+        "text": "How would you roll back a failed upgrade?",
+        "start": 0.4,
+        "duration": 2.3,
+    },
+    {"kind": "pause"},
+]
+
+
+def test_live_captions_post_the_question_without_waiting():
+    from tests.fakes import FakeLlm
+
+    ScriptedLive.instances.clear()
+    client, _, _ = build(
+        {"meeting": speech_clip()},
+        missing={"you"},
+        llm=FakeLlm("mistral", "Keep the old node pool."),
+        live_factory=lambda on_event: ScriptedLive(on_event, LIVE_SCRIPT),
+    )
+    with client.websocket_connect(f"/ws?token={TOKEN}") as ws:
+        ws.receive_json()
+        ws.send_text(json.dumps({"type": "control", "action": "start"}))
+        seen = until_all(ws, ["caption", "transcript", "chat_message", "chat_done"])
+        assert [c["text"] for c in seen["caption"]][:2] == [
+            "How would you",
+            "How would you roll back a failed upgrade",
+        ]
+        t = seen["transcript"][0]
+        assert t["engine"] == "deepgram-live" and t["source"] == "meeting"
+        q = seen["chat_message"][0]
+        assert (
+            q["role"] == "interviewer" and q["text"] == "How would you roll back a failed upgrade?"
+        )
+        ws.send_text(json.dumps({"type": "control", "action": "stop"}))
+        recv_until(ws, "state")
+    live = ScriptedLive.instances[0]
+    assert live.chunks >= 3 and live.closed  # meeting audio went to the stream, which closed
+
+
+def test_live_stream_failure_falls_back_to_standard_transcription():
+    ScriptedLive.instances.clear()
+    script = [{"kind": "error", "message": "Deepgram live stream closed: ConnectionClosed"}]
+    clip = np.concatenate([silence(0.5), speech_clip(), silence(1.0)])
+    client, _, _ = build(
+        {"meeting": clip},
+        missing={"you"},
+        realtime=True,
+        live_factory=lambda on_event: ScriptedLive(on_event, script),
+    )
+    with client.websocket_connect(f"/ws?token={TOKEN}") as ws:
+        ws.receive_json()
+        ws.send_text(json.dumps({"type": "control", "action": "start"}))
+        err = recv_until(ws, "stt_error")
+        assert "Switched to standard transcription" in err["message"]
+        t = recv_until(ws, "transcript")  # the rest of the clip goes through the old path
+        assert t["engine"] == "deepgram" and t["text"] == "Explain a Kubernetes pod."
+        ws.send_text(json.dumps({"type": "control", "action": "stop"}))
+        recv_until(ws, "state")
+
+
+def test_live_start_failure_warns_and_toggle_and_tap_to_answer():
+    from app.stt.base import AuthFailed
+    from tests.fakes import FakeLlm
+
+    client, _, _ = build(
+        {"meeting": speech_clip()},
+        missing={"you"},
+        llm=FakeLlm("mistral", "An answer."),
+        live_factory=lambda on_event: ScriptedLive(
+            on_event, [], fail_start=AuthFailed("Deepgram rejected the API key")
+        ),
+    )
+    with client.websocket_connect(f"/ws?token={TOKEN}") as ws:
+        ws.receive_json()
+        ws.send_text(json.dumps({"type": "get_config"}))
+        cfg = recv_until(ws, "config")
+        assert cfg["live_stt"] is True and cfg["live_stt_active"] is False
+        ws.send_text(json.dumps({"type": "control", "action": "start"}))
+        warnings = [recv_until(ws, "warning")["message"] for _ in range(2)]
+        assert any(
+            "Live captions unavailable (Deepgram rejected the API key)" in w for w in warnings
+        )
+        ws.send_text(json.dumps({"type": "control", "action": "stop"}))
+        recv_until(ws, "state")
+        ws.send_text(json.dumps({"type": "set_live_stt", "enabled": False}))
+        assert recv_until(ws, "config")["live_stt"] is False
+        # tap Answer on the caption
+        ws.send_text(json.dumps({"type": "ask_heard", "text": "so how do you size node pools"}))
+        seen = until_all(ws, ["chat_ack", "chat_done"])
+        q = seen["chat_message"][0]
+        assert q["role"] == "interviewer" and q["id"] == seen["chat_ack"][0]["id"]
+        ws.send_text(json.dumps({"type": "ask_heard", "text": " "}))
+        assert recv_until(ws, "error")["message"] == "Nothing heard to answer yet."

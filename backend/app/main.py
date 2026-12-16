@@ -34,6 +34,7 @@ from .session import Action, Mode, Session
 from .stt.base import SttEngine
 from .stt.deepgram import DeepgramStt
 from .stt.groq import GroqStt
+from .stt.live import LiveTranscriber
 from .stt.local import LocalWhisperStt
 from .stt.router import SttRouter
 
@@ -64,6 +65,7 @@ class Context:
         history: History | None = None,
         bank: QuestionBank | None = None,
         screen: Any = None,
+        live_factory: Any = None,
     ) -> None:
         self.session = Session()
         self.hub = Hub()
@@ -77,7 +79,14 @@ class Context:
                 LocalWhisperStt(),
             ]
         self.router = SttRouter(engines)
-        self.pipeline = Pipeline(self.router, self._emit, source_factory, on_tick=self._tick)
+        self.pipeline = Pipeline(
+            self.router,
+            self._emit,
+            source_factory,
+            on_tick=self._tick,
+            live_factory=live_factory
+            or (lambda on_event: LiveTranscriber(lambda: keys.get("deepgram"), on_event)),
+        )
         self.background: set[asyncio.Task[None]] = set()
         if llm_engines is None:
             llm_engines = [
@@ -142,6 +151,8 @@ class Context:
             "devices": devices,
             "audio_error": audio_error,
             "sources": {k: v.to_json() for k, v in self.pipeline.config.items()},
+            "live_stt": self.pipeline.live_enabled,
+            "live_stt_active": self.pipeline.live_active,
             "live_enabled": self.live.enabled,
         }
 
@@ -156,6 +167,7 @@ def create_app(
     history: History | None = None,
     bank: QuestionBank | None = None,
     screen: Any = None,
+    live_factory: Any = None,
 ) -> FastAPI:
     http = httpx.AsyncClient()
     ctx = Context(
@@ -168,6 +180,7 @@ def create_app(
         history=history,
         bank=bank,
         screen=screen,
+        live_factory=live_factory,
     )
 
     @asynccontextmanager
@@ -358,6 +371,17 @@ async def handle_message(ctx: Context, raw: str) -> dict[str, Any]:
         return {"type": "chat_clear_ok"}
     if kind == "chat_history":
         return ctx.chat.history()
+    if kind == "set_live_stt":
+        ctx.pipeline.live_enabled = bool(msg.get("enabled"))
+        return ctx.config_message()  # takes effect at the next Start Interview
+    if kind == "ask_heard":
+        text = msg.get("text")
+        if not isinstance(text, str) or len(text.strip()) < 3:
+            return _error("Nothing heard to answer yet.")
+        text = text.strip()[:1000]
+        ctx.live.mark_asked(text)  # detection won't post the same question again
+        posted = await ctx.chat.on_detected(text)
+        return {"type": "chat_ack", "id": posted["id"]}
     if kind == "practice_next":
         try:
             return await ctx.chat.practice_next(msg.get("topic"), msg.get("level"))

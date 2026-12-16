@@ -28,6 +28,8 @@ interface Props {
   onStop: (answerId: number) => void;
   onClear: () => void;
   onAnalyzeScreen: () => void;
+  /** Answer what the caption shows (a question the detection missed). */
+  onAnswerCaption?: (text: string) => void;
   /** Practice coach inside the chat. */
   topics?: Topic[];
   onPracticeNext?: (topic: string | null, level: Level | null) => void;
@@ -209,6 +211,7 @@ export function ChatView({
   onStop,
   onClear,
   onAnalyzeScreen,
+  onAnswerCaption,
   topics = [],
   onPracticeNext,
   onPracticeScore,
@@ -491,9 +494,25 @@ export function ChatView({
             </p>
           </div>
         )}
-        <p aria-live="off" aria-label="Live caption" className="mb-1.5 truncate text-[11px] text-neutral-500">
-          {capturing ? (caption ? `Hearing: “${caption}”` : "Listening…") : " "}
-        </p>
+        <div className="mb-1.5 flex items-center gap-2">
+          <p aria-live="off" aria-label="Live caption" className="min-w-0 flex-1 truncate text-[11px] text-neutral-500">
+            {capturing ? (caption ? `Hearing: “${caption}”` : "Listening…") : "\u00a0"}
+          </p>
+          {capturing && caption && onAnswerCaption && (
+            <button
+              type="button"
+              disabled={!connected}
+              title="Answer this now (for a question that wasn't picked up)"
+              onClick={() => {
+                onAnswerCaption(caption);
+                stickRef.current = true;
+              }}
+              className="shrink-0 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 disabled:opacity-40 dark:bg-blue-900/50 dark:text-blue-200"
+            >
+              Answer
+            </button>
+          )}
+        </div>
         <div className="flex items-end gap-1.5">
           <textarea
             ref={inputRef}

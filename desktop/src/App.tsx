@@ -5,7 +5,7 @@ import { ModeTabs } from "./components/ModeTabs";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { useBackend } from "./hooks/useBackend";
 import { onShortcut, setAlwaysOnTop, setWindowBlur } from "./lib/platform";
-import { answerFromTranscript, displaySeconds, liveCaption, toggleAction } from "./lib/protocol";
+import { answerFromTranscript, captionText, displaySeconds, toggleAction } from "./lib/protocol";
 import { HALO_BELOW, loadSettings, paneBacking, resolveDark, saveSettings, type UiSettings } from "./lib/settings";
 
 const STATUS_TEXT: Record<string, string> = {
@@ -125,6 +125,7 @@ export default function App() {
           profile={backend.profile}
           onLoadProfile={backend.loadProfile}
           onSaveProfile={backend.saveProfile}
+          onLiveStt={backend.setLiveStt}
         />
       )}
 
@@ -162,12 +163,13 @@ export default function App() {
         connected={connected}
         capturing={capturing}
         levels={backend.levels}
-        caption={capturing ? liveCaption(backend.lines, Date.now() / 1000) : ""}
+        caption={capturing ? captionText(backend.interim, backend.lines, Date.now() / 1000) : ""}
         analyzing={backend.analyzing}
         onSend={backend.sendChat}
         onStop={backend.stopAnswer}
         onClear={backend.clearChat}
         onAnalyzeScreen={backend.analyzeScreen}
+        onAnswerCaption={backend.askHeard}
         topics={backend.practice.topics}
         onPracticeNext={backend.practiceNext}
         onPracticeScore={backend.practiceScore}

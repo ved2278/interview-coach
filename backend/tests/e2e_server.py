@@ -175,6 +175,48 @@ SCREEN_FAKES = {
 }
 
 
+class E2ELive:
+    """Simulated Deepgram live stream: words arrive one by one while 'the interviewer' talks."""
+
+    QUESTION = "How would you roll back a failed AKS node pool upgrade?"
+
+    def __init__(self, on_event):
+        self.on_event = on_event
+        self.chunks = 0
+        self.speaking = False
+
+    async def start(self):
+        return None
+
+    def send(self, chunk):
+        import asyncio
+
+        self.chunks += 1
+        if self.chunks == 10:  # one second into the meeting audio
+            asyncio.get_running_loop().create_task(self._talk())
+
+    async def _talk(self):
+        import asyncio
+
+        words = self.QUESTION.split(" ")
+        self.speaking = True
+        for i in range(1, len(words)):
+            await self.on_event({"kind": "interim", "text": " ".join(words[:i])})
+            await asyncio.sleep(0.25)
+        self.speaking = False
+        await asyncio.sleep(0.4)  # Deepgram's end-of-speech delay
+        await self.on_event({"kind": "final", "text": self.QUESTION, "start": 1.0, "duration": 2.5})
+        await asyncio.sleep(1.0)
+        await self.on_event({"kind": "interim", "text": "And how would you size"})
+        await asyncio.sleep(0.3)
+        await self.on_event(
+            {"kind": "interim", "text": "And how would you size the node pools for"}
+        )
+
+    async def close(self):
+        return None
+
+
 def factory(label, device):
     amp = 0.35 if label == "meeting" else 0.2
     gap = 0.5 if label == "meeting" else 2.8
@@ -194,6 +236,7 @@ def main():
         llm_engines=[ScriptedLlm(keys)],
         history=History(":memory:"),
         screen=SCREEN_FAKES,
+        live_factory=lambda on_event: E2ELive(on_event),
     )
     uvicorn.run(app, host="127.0.0.1", port=settings.port, log_level="warning")
 

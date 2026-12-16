@@ -81,6 +81,10 @@ export interface BackendView {
   profile: { resume: string; job: string } | null;
   loadProfile: () => void;
   saveProfile: (resume: string, job: string) => void;
+  /** Live words from the meeting audio (Deepgram streaming), with when they arrived. */
+  interim: { text: string; at: number } | null;
+  askHeard: (text: string) => void;
+  setLiveStt: (enabled: boolean) => void;
   stopAnswer: (answerId: number) => void;
   clearChat: () => void;
 }
@@ -116,6 +120,7 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
   const [sessions, setSessions] = useState<Extract<ServerMessage, { type: "sessions" }> | null>(null);
   const [openSession, setOpenSession] = useState<SessionDetail | null>(null);
   const [profile, setProfile] = useState<{ resume: string; job: string } | null>(null);
+  const [interim, setInterim] = useState<{ text: string; at: number } | null>(null);
   const practiceRef = useRef(practice);
   practiceRef.current = practice;
   const clientRef = useRef<BackendClient | null>(null);
@@ -184,6 +189,9 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
               }
               case "profile":
                 setProfile({ resume: msg.resume, job: msg.job });
+                break;
+              case "caption":
+                if (msg.source === "meeting") setInterim({ text: msg.text, at: Date.now() / 1000 });
                 break;
               case "screen_started":
                 setAnalyzing(true);
@@ -313,6 +321,11 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
     },
     [send],
   );
+  const askHeard = useCallback((text: string) => void send({ type: "ask_heard", text }), [send]);
+  const setLiveStt = useCallback(
+    (enabled: boolean) => void send({ type: "set_live_stt", enabled }),
+    [send],
+  );
   const loadProfile = useCallback(() => void send({ type: "get_profile" }), [send]);
   const saveProfile = useCallback(
     (resume: string, job: string) => void send({ type: "set_profile", resume, job }),
@@ -366,6 +379,9 @@ export function useBackend(initialSources: SourcesConfig): BackendView {
     profile,
     loadProfile,
     saveProfile,
+    interim,
+    askHeard,
+    setLiveStt,
     stopAnswer,
     clearChat,
   };

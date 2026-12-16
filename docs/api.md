@@ -98,6 +98,8 @@ history (`role`: `interviewer`, `user`, `screen`, `assistant`).
 | `{"type":"session_list"}` | `{"type":"sessions","sessions":[{id,started,updated,title,questions}],"current","practice":[{topic,count,average}]}` |
 | `{"type":"session_get","id":1}` | `{"type":"session","id","started","updated","title","messages":[…],"transcript":[{at,source,text}]}` |
 | `{"type":"session_delete","id":1}` or without `id` (all) | `sessions` |
+| `{"type":"ask_heard","text":"…"}` (Answer on the caption) | `chat_ack`; the text is posted as an interviewer question and answered |
+| `{"type":"set_live_stt","enabled":false}` | `config` with `live_stt` (applies from the next start) and `live_stt_active` |
 | `{"type":"get_profile"}` / `{"type":"set_profile","resume":"…","job":"…"}` | `{"type":"profile","resume","job"}` (stored only on the Mac, 20,000 characters each) |
 
 Server events: `{"type":"chat_message","id","role","text","at","reply_to"?,"status"?}` for every
@@ -105,6 +107,9 @@ new message (an answer starts with `status:"streaming"` and empty text);
 `{"type":"chat_delta","id","text"}` for each piece of a streaming answer;
 `{"type":"chat_done","id","text","status","engine","ms","solution"?,"title"?}` with the full text;
 `{"type":"chat_error","id","message","text"}` keeping any words already written.
+`{"type":"caption","source":"meeting","text"}` carries the live words while the interviewer
+talks (Deepgram streaming); the finished sentence still arrives as a `transcript` with
+`engine:"deepgram-live"`.
 
 ## Live copilot messages (earlier API, still supported)
 

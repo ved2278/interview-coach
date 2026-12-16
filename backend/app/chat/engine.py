@@ -80,10 +80,11 @@ class ChatEngine:
         self._tasks: dict[int, asyncio.Task[None]] = {}
 
     # ---- inputs -------------------------------------------------------------
-    async def on_detected(self, text: str) -> None:
-        """A question detected in the meeting audio."""
+    async def on_detected(self, text: str) -> dict[str, Any]:
+        """A question detected in the meeting audio (or tapped on the live caption)."""
         msg = await self._post("interviewer", text)
         self._spawn(msg)
+        return msg
 
     async def send(self, text: str) -> dict[str, Any]:
         """A message typed by the candidate."""

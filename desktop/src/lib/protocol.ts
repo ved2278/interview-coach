@@ -37,6 +37,10 @@ export interface ConfigMessage {
   devices: string[];
   audio_error: string | null;
   sources: SourcesConfig;
+  /** Stream the meeting audio to Deepgram live (faster questions and a word-by-word caption). */
+  live_stt: boolean;
+  /** A live stream is running right now. */
+  live_stt_active: boolean;
 }
 
 export interface TranscriptMessage {
@@ -219,6 +223,7 @@ export type ServerMessage =
   | { type: "sessions"; sessions: SessionSummary[]; current: number | null; practice: TopicStat[] }
   | ({ type: "session" } & SessionDetail)
   | { type: "profile"; resume: string; job: string }
+  | { type: "caption"; source: SourceLabel; text: string }
   | { type: "chat_cleared" }
   | { type: "chat_history"; messages: ChatMessage[] }
   | { type: "live_question"; id: number; text: string; at: number; source?: "meeting" | "screen" }
@@ -257,6 +262,8 @@ export type ClientMessage =
   | { type: "session_delete"; id?: number }
   | { type: "get_profile" }
   | { type: "set_profile"; resume: string; job: string }
+  | { type: "set_live_stt"; enabled: boolean }
+  | { type: "ask_heard"; text: string }
   | { type: "set_mode"; mode: AnswerMode }
   | { type: "get_state" }
   | { type: "get_config" }
@@ -346,6 +353,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
           devices: msg.devices as string[],
           audio_error: typeof msg.audio_error === "string" ? msg.audio_error : null,
           sources: { you: sources.you, meeting: sources.meeting },
+          live_stt: msg.live_stt !== false,
+          live_stt_active: msg.live_stt_active === true,
         };
       }
       return null;
@@ -447,6 +456,10 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         };
       }
       return null;
+    case "caption":
+      return (msg.source === "you" || msg.source === "meeting") && isStr(msg.text)
+        ? { type: "caption", source: msg.source, text: msg.text }
+        : null;
     case "profile":
       return isStr(msg.resume) && isStr(msg.job) ? { type: "profile", resume: msg.resume, job: msg.job } : null;
     case "chat_error":
@@ -750,6 +763,21 @@ export function applyChat(messages: ChatMessage[], msg: ServerMessage): ChatMess
     default:
       return messages;
   }
+}
+
+/** What the meeting audio is saying now: live words if fresh, else the last sentence heard. */
+export function captionText(
+  interim: { text: string; at: number } | null,
+  lines: TranscriptMessage[],
+  nowUnix: number,
+): string {
+  const heard = liveCaption(lines, nowUnix);
+  if (!interim || nowUnix - interim.at > 6) return heard;
+  // A final sentence that arrived after the interim words replaces them.
+  const last = lines.length ? lines[lines.length - 1] : null;
+  if (last && last.source === "meeting" && last.at + last.duration >= interim.at - 0.5 && last.text.startsWith(interim.text.slice(0, 12)))
+    return heard;
+  return interim.text;
 }
 
 /** The newest meeting sentence heard in the last few seconds, for the live caption. */
