@@ -160,7 +160,10 @@ later: no Terminal, Python or Node needed to run it.
    choose **Open**, then **Open** again. You only do this once. (Terminal alternative:
    `xattr -dr com.apple.quarantine "/Applications/Interview Coach.app"`.)
 4. Permissions, asked the first time each is needed:
-   - **Microphone**: when you press Start Interview.
+   - **Microphone**: when you press Start Interview ("Interview Coach would like to access the
+     microphone" → OK). If it never asks and the meeting bar stays flat, run
+     `tccutil reset Microphone io.github.ved2278.interviewcoach`, reopen the app and press
+     Start Interview again.
    - **Screen Recording** (for Analyze Screen): System Preferences → Security & Privacy → Privacy →
      Screen Recording → tick **Interview Coach**, then quit and reopen the app.
    - **Keychain**: the app may ask to use the keys you saved while developing; choose
