@@ -15,6 +15,21 @@ from app.screen.ocr import Fragment, assemble
 from app.screen.solver import NO_TEXT, ScreenSolver
 from tests.fakes import FakeLlm
 
+
+@pytest.fixture(autouse=True)
+def _no_real_macos_permission(monkeypatch):
+    """Tests never ask the real macOS: no permission check, prompt or Settings window.
+
+    Without this, on a Mac the answer depends on whether Terminal may record the screen.
+    Tests that need a specific answer install their own fake Quartz.
+    """
+    import sys as _sys
+
+    monkeypatch.setitem(_sys.modules, "Quartz", object())  # no preflight call -> unknown
+    monkeypatch.setattr(capture_mod, "_asked", True)
+    monkeypatch.setattr(capture_mod, "open_screen_settings", lambda: None)
+
+
 BANK = QuestionBank.load()
 
 
