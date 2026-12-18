@@ -88,7 +88,7 @@ jobs:
           test "$bad" = 0
           # Hardened runtime needs this entitlement or macOS silently denies the microphone.
           codesign -d --entitlements - --xml "$APP" 2>/dev/null | plutil -p - | tee /dev/stderr \
-            | grep -q '"com.apple.security.device.audio-input" => true'
+            | grep -Eq '"com.apple.security.device.audio-input" => (1|true)'
           plutil -p "$APP/Contents/Info.plist" | grep -q NSMicrophoneUsageDescription
           "$APP/Contents/Resources/backend/interview-coach-backend" --check-imports
           "$APP/Contents/Resources/backend/interview-coach-backend" --check-tls
