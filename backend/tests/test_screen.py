@@ -304,30 +304,81 @@ class FakeQuartz:
         return False
 
 
-def test_missing_screen_recording_access_is_explained(monkeypatch):
+def _fake_capture_tool(tmp_path, body):
+    script = tmp_path / "screencapture"
+    script.write_text("#!/bin/bash\n" + body + "\n")
+    script.chmod(0o755)
+    return str(script)
+
+
+def test_preflight_no_does_not_block_a_capture_that_works(monkeypatch, tmp_path):
+    """The macOS answer can lag; the real capture decides (the 0.3.4 bug)."""
     import sys as _sys
 
     quartz = FakeQuartz(allowed=False)
     monkeypatch.setitem(_sys.modules, "Quartz", quartz)
     monkeypatch.setattr(capture_mod, "_asked", False)
-    opened = []
-    monkeypatch.setattr(capture_mod.subprocess, "Popen", lambda args: opened.append(args))
     monkeypatch.setattr(capture_mod.sys, "platform", "darwin")
-    for capture in (lambda: capture_mod.capture_front_window(lambda: []), capture_region):
-        with pytest.raises(ScreenError, match="Screen Recording access"):
-            asyncio.run(capture())
-    assert quartz.requests == 1  # macOS's own prompt is asked for once per run
-    assert opened[0] == ["/usr/bin/open", capture_mod.SETTINGS_URL]
-    assert "click − to remove it" in capture_mod.NO_PERMISSION
+    # write a non-empty file to the last argument, like a successful capture
+    tool = _fake_capture_tool(tmp_path, 'echo png > "${@: -1}"')
+    monkeypatch.setattr(capture_mod, "SCREENCAPTURE", tool)
+    got = asyncio.run(capture_mod.capture_front_window(lambda: [win(7, "Safari")]))
+    assert got is not None and got[0].read_text().strip() == "png"
+    assert quartz.requests == 1  # macOS's prompt is still offered once
+    capture_mod.discard(got[0])
 
 
-def test_access_granted_or_unknown_lets_capture_run(monkeypatch):
+def test_failed_capture_without_permission_explains_the_fix(monkeypatch, tmp_path):
+    import sys as _sys
+
+    monkeypatch.setitem(_sys.modules, "Quartz", FakeQuartz(allowed=False))
+    monkeypatch.setattr(capture_mod, "_asked", True)
+    monkeypatch.setattr(capture_mod.sys, "platform", "darwin")
+    opened = []
+    monkeypatch.setattr(capture_mod, "open_screen_settings", lambda: opened.append(1))
+    monkeypatch.setattr(capture_mod, "SCREENCAPTURE", _fake_capture_tool(tmp_path, "exit 1"))
+    with pytest.raises(ScreenError, match="tccutil reset ScreenCapture"):
+        asyncio.run(capture_mod.capture_front_window(lambda: [win(7, "Safari")]))
+    assert opened == [1]  # the Screen Recording settings page is opened
+
+
+def test_no_text_without_permission_explains_the_fix(monkeypatch):
+    monkeypatch.setattr(capture_mod, "open_screen_settings", lambda: None)
+    events = []
+
+    async def emit(e):
+        events.append(e)
+
+    async def cap():
+        return Path("/nonexistent/x.png"), "Safari"
+
+    async def analyze(*a):
+        raise AssertionError("must not analyze")
+
+    async def main():
+        solver = ScreenSolver(
+            analyze,
+            emit,
+            capture_window=cap,
+            ocr=lambda p: "",
+            discard_image=lambda p: None,
+            prepare=lambda p: None,
+            access=lambda: False,
+        )
+        solver.start("window")
+        await solver._task
+
+    asyncio.run(main())
+    errors = [e["message"] for e in events if e["type"] == "error"]
+    assert len(errors) == 1 and "tccutil reset ScreenCapture" in errors[0]
+
+
+def test_access_granted_or_unknown(monkeypatch):
     import sys as _sys
 
     monkeypatch.setitem(_sys.modules, "Quartz", FakeQuartz(allowed=True))
-    assert capture_mod.screen_access() is True
-    capture_mod.ensure_screen_access(open_settings=False)  # no error
-    monkeypatch.setitem(_sys.modules, "Quartz", object())  # older macOS: no preflight call
+    assert capture_mod.check_screen_access() is True
+    monkeypatch.setitem(_sys.modules, "Quartz", object())  # no preflight call available
     assert capture_mod.screen_access() is None
 
 

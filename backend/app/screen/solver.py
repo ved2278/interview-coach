@@ -13,7 +13,14 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from .capture import ScreenError, capture_front_window, capture_region, discard
+from .capture import (
+    ScreenError,
+    capture_front_window,
+    capture_region,
+    discard,
+    permission_error,
+    screen_access,
+)
 from .image import prepare_for_model
 from .ocr import recognize_text
 
@@ -45,7 +52,9 @@ class ScreenSolver:
         discard_image: Callable[[Path], None] = discard,
         capture_window: Callable[[], Awaitable[tuple[Path, str] | None]] = capture_front_window,
         prepare: Callable[[Path], tuple[bytes, str] | None] = prepare_for_model,
+        access: Callable[[], bool | None] = screen_access,
     ) -> None:
+        self._access = access
         self._analyze = analyze
         self._emit = emit
         self._capture = {"region": capture, "window": capture_window}
@@ -89,6 +98,10 @@ class ScreenSolver:
                 len(image[0]) if image else 0,
             )
             if len(text) < MIN_TEXT_CHARS:
+                # Without permission macOS returns only the wallpaper, so no text is the
+                # usual sign. Say so instead of the generic message.
+                if self._access() is False:
+                    raise permission_error()
                 await self._emit({"type": "error", "message": NO_TEXT})
                 return
             data, mime = image if image else (None, "image/jpeg")

@@ -39,3 +39,29 @@ def setup_logging() -> Path | None:
     app_log.addHandler(handler)
     os.chmod(path, 0o600)
     return path
+
+
+def app_identity() -> str:
+    """Where the running app lives and its code-signing requirement, for the log.
+
+    macOS matches Screen Recording and Microphone permission against this requirement. For an
+    ad-hoc signed app it names one exact build (a cdhash), so a permission given to an older
+    build doesn't count for this one.
+    """
+    import subprocess
+
+    exe = Path(sys.executable).resolve()
+    bundle = next((p for p in exe.parents if p.suffix == ".app"), None)
+    if bundle is None:
+        return f"not running from an app bundle ({exe})"
+    try:
+        out = subprocess.run(  # noqa: S603 - fixed system tool
+            ["/usr/bin/codesign", "-dr", "-", str(bundle)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        req = " ".join((out.stdout + out.stderr).split())[-300:]
+    except (OSError, subprocess.SubprocessError) as exc:
+        req = f"codesign unavailable ({exc})"
+    return f"app {bundle} | {req}"

@@ -35,11 +35,11 @@ log = logging.getLogger(__name__)
 
 SETTINGS_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
 NO_PERMISSION = (
-    "Interview Coach doesn't have Screen Recording access, so macOS hides other apps' windows "
-    "from it. In System Preferences → Security & Privacy → Privacy → Screen Recording: if "
-    "Interview Coach is already ticked (normal after installing an update), select it and click "
-    "− to remove it. Then quit Interview Coach (⌘Q), open it again, press Analyze Screen and "
-    "allow it when macOS asks, and reopen the app once more."
+    "macOS is blocking Screen Recording for this copy of Interview Coach. Each new build has a "
+    "new signature, so an old tick no longer counts. Fix: quit Interview Coach (⌘Q), run "
+    "`tccutil reset ScreenCapture io.github.ved2278.interviewcoach` in Terminal, open "
+    "Interview Coach, press Analyze Screen and choose Open System Preferences, tick "
+    "Interview Coach, then quit and reopen it. If it still fails, restart the Mac once."
 )
 
 
@@ -64,28 +64,38 @@ def screen_access() -> bool | None:
 _asked = False
 
 
-def ensure_screen_access(open_settings: bool = True) -> None:
-    """Raise a clear ScreenError (and ask macOS / open Settings) when access is missing."""
+def check_screen_access() -> bool | None:
+    """Log the access state and, if macOS says no, show its prompt once per run.
+
+    The answer is only advice: it is never used on its own to refuse a capture, because it
+    can lag behind what the user just changed. The capture result decides.
+    """
     global _asked
     access = screen_access()
-    log.info("screen recording access: %s", access)
-    if access is not False:
-        return
-    try:
-        import Quartz  # type: ignore[import-not-found]
-
-        request = getattr(Quartz, "CGRequestScreenCaptureAccess", None)
-        if request is not None and not _asked:
-            _asked = True
-            request()  # shows macOS's own prompt the first time for this build
-    except ImportError:
-        pass
-    if open_settings:
+    log.info("screen recording access (preflight): %s", access)
+    if access is False and not _asked:
+        _asked = True
         try:
-            subprocess.Popen(["/usr/bin/open", SETTINGS_URL])  # noqa: S603 - fixed system tool
-        except OSError:
+            import Quartz  # type: ignore[import-not-found]
+
+            request = getattr(Quartz, "CGRequestScreenCaptureAccess", None)
+            if request is not None:
+                request()  # macOS's own prompt; adds the app to the list when it can
+        except ImportError:
             pass
-    raise ScreenError(NO_PERMISSION)
+    return access
+
+
+def open_screen_settings() -> None:
+    try:
+        subprocess.Popen(["/usr/bin/open", SETTINGS_URL])  # noqa: S603 - fixed system tool
+    except OSError:
+        pass
+
+
+def permission_error() -> ScreenError:
+    open_screen_settings()
+    return ScreenError(NO_PERMISSION)
 
 
 async def capture_region(timeout_s: float = SELECT_TIMEOUT_S) -> Path | None:
@@ -96,7 +106,7 @@ async def capture_region(timeout_s: float = SELECT_TIMEOUT_S) -> Path | None:
     """
     if sys.platform != "darwin":
         raise ScreenError("Screen capture works on macOS only.")
-    ensure_screen_access()
+    check_screen_access()
     folder = Path(tempfile.mkdtemp(prefix="ic-screen-"))  # mode 0700
     path = folder / f"region-{uuid.uuid4().hex}.png"
     # -i interactive selection, -x no shutter sound, -o no window shadow, -r no DPI metadata
@@ -173,7 +183,7 @@ async def capture_front_window(
     """
     if sys.platform != "darwin":
         raise ScreenError("Screen capture works on macOS only.")
-    ensure_screen_access()
+    access = check_screen_access()
     windows = (list_windows or _list_windows)()
     picked = pick_window(windows, _our_pids())
     log.info("window capture: %d windows listed, picked %s", len(windows), picked)
@@ -207,6 +217,8 @@ async def capture_front_window(
         return path, label
     _remove(path)
     # One click never "cancels": an empty result is a failure the user must hear about.
+    if access is False:
+        raise permission_error()
     reason = detail or f"exit code {proc.returncode}"
     raise ScreenError(f"Couldn't capture the {label} window ({reason}). Try Analyze Screen again.")
 

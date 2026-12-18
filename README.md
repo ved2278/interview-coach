@@ -172,12 +172,17 @@ later: no Terminal, Python or Node needed to run it.
 The app uses the same keys (Keychain), history and About you as the development version.
 
 **After installing an update:** the app isn't signed with a paid Apple Developer ID, so macOS
-ties Screen Recording and Microphone permission to each exact build. A new version can look
-ticked in System Preferences and still be refused. Analyze Screen then says so and opens the
-right settings page: select **Interview Coach** in Screen Recording, click **−**, quit and reopen
-the app, press Analyze Screen and allow it, then reopen the app once more. For the microphone:
-`tccutil reset Microphone io.github.ved2278.interviewcoach`, reopen the app and press Start
-Interview.
+ties Screen Recording and Microphone permission to each exact build. Ticking or unticking the old
+entry doesn't help; reset it instead. Quit Interview Coach, then run:
+
+```
+tccutil reset ScreenCapture io.github.ved2278.interviewcoach
+tccutil reset Microphone io.github.ved2278.interviewcoach
+```
+
+Open the app, press Analyze Screen, choose **Open System Preferences**, tick Interview Coach,
+then quit and reopen it. Press Start Interview and allow the microphone. If Screen Recording still
+fails, restart the Mac once (macOS sometimes only re-adds a removed app after a restart).
 
 **Logs:** `~/Library/Logs/InterviewCoach/backend.log` (also visible in Console.app). It records
 steps and sizes only, never transcripts, screen text or keys.
