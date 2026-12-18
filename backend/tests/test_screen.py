@@ -288,3 +288,76 @@ def test_screen_without_a_problem_says_so():
 
     asyncio.run(go())
     assert events[-1] == {"type": "live_error", "id": 1, "message": NO_PROBLEM}
+
+
+# ---- permission and failures are reported, never silent -------------------------
+class FakeQuartz:
+    def __init__(self, allowed):
+        self.allowed = allowed
+        self.requests = 0
+
+    def CGPreflightScreenCaptureAccess(self):  # noqa: N802 - Apple's name
+        return self.allowed
+
+    def CGRequestScreenCaptureAccess(self):  # noqa: N802
+        self.requests += 1
+        return False
+
+
+def test_missing_screen_recording_access_is_explained(monkeypatch):
+    import sys as _sys
+
+    quartz = FakeQuartz(allowed=False)
+    monkeypatch.setitem(_sys.modules, "Quartz", quartz)
+    monkeypatch.setattr(capture_mod, "_asked", False)
+    opened = []
+    monkeypatch.setattr(capture_mod.subprocess, "Popen", lambda args: opened.append(args))
+    monkeypatch.setattr(capture_mod.sys, "platform", "darwin")
+    for capture in (lambda: capture_mod.capture_front_window(lambda: []), capture_region):
+        with pytest.raises(ScreenError, match="Screen Recording access"):
+            asyncio.run(capture())
+    assert quartz.requests == 1  # macOS's own prompt is asked for once per run
+    assert opened[0] == ["/usr/bin/open", capture_mod.SETTINGS_URL]
+    assert "click − to remove it" in capture_mod.NO_PERMISSION
+
+
+def test_access_granted_or_unknown_lets_capture_run(monkeypatch):
+    import sys as _sys
+
+    monkeypatch.setitem(_sys.modules, "Quartz", FakeQuartz(allowed=True))
+    assert capture_mod.screen_access() is True
+    capture_mod.ensure_screen_access(open_settings=False)  # no error
+    monkeypatch.setitem(_sys.modules, "Quartz", object())  # older macOS: no preflight call
+    assert capture_mod.screen_access() is None
+
+
+def test_failed_window_capture_is_an_error_not_a_cancel(monkeypatch, tmp_path):
+    script = tmp_path / "screencapture"
+    script.write_text('#!/bin/bash\necho "could not create image from window" >&2\nexit 1\n')
+    script.chmod(0o755)
+    monkeypatch.setattr(capture_mod.sys, "platform", "darwin")
+    monkeypatch.setattr(capture_mod, "SCREENCAPTURE", str(script))
+    with pytest.raises(ScreenError, match="could not create image from window"):
+        asyncio.run(capture_mod.capture_front_window(lambda: [win(7, "Safari")]))
+
+
+def test_solver_shows_capture_errors_in_the_app():
+    events, solved, _ = run_solver(ScreenError("Couldn't capture the Safari window (x)."))
+    assert events == [{"type": "error", "message": "Couldn't capture the Safari window (x)."}]
+    assert not solved
+
+
+def test_backend_log_file(monkeypatch, tmp_path):
+    import logging
+
+    from app.logs import setup_logging
+
+    monkeypatch.setenv("IC_LOG_DIR", str(tmp_path / "logs"))
+    path = setup_logging()
+    logging.getLogger("app.screen.capture").info("screen recording access: %s", True)
+    for h in logging.getLogger("app").handlers:
+        h.flush()
+    assert path is not None and "screen recording access: True" in path.read_text()
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    for h in list(logging.getLogger("app").handlers):
+        logging.getLogger("app").removeHandler(h)

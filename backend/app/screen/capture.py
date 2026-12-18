@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -29,8 +31,61 @@ IGNORED_OWNERS = {
 MIN_WIDTH, MIN_HEIGHT = 300, 200
 
 
+log = logging.getLogger(__name__)
+
+SETTINGS_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+NO_PERMISSION = (
+    "Interview Coach doesn't have Screen Recording access, so macOS hides other apps' windows "
+    "from it. In System Preferences → Security & Privacy → Privacy → Screen Recording: if "
+    "Interview Coach is already ticked (normal after installing an update), select it and click "
+    "− to remove it. Then quit Interview Coach (⌘Q), open it again, press Analyze Screen and "
+    "allow it when macOS asks, and reopen the app once more."
+)
+
+
 class ScreenError(Exception):
     """A capture or OCR problem the user can act on."""
+
+
+def screen_access() -> bool | None:
+    """Does macOS let this app record the screen? None when it can't be checked.
+
+    macOS ties the permission to the app's exact signature. An update (a new ad-hoc
+    signed build) can look ticked in System Preferences and still be refused.
+    """
+    try:
+        import Quartz  # type: ignore[import-not-found]
+    except ImportError:
+        return None
+    preflight = getattr(Quartz, "CGPreflightScreenCaptureAccess", None)
+    return None if preflight is None else bool(preflight())
+
+
+_asked = False
+
+
+def ensure_screen_access(open_settings: bool = True) -> None:
+    """Raise a clear ScreenError (and ask macOS / open Settings) when access is missing."""
+    global _asked
+    access = screen_access()
+    log.info("screen recording access: %s", access)
+    if access is not False:
+        return
+    try:
+        import Quartz  # type: ignore[import-not-found]
+
+        request = getattr(Quartz, "CGRequestScreenCaptureAccess", None)
+        if request is not None and not _asked:
+            _asked = True
+            request()  # shows macOS's own prompt the first time for this build
+    except ImportError:
+        pass
+    if open_settings:
+        try:
+            subprocess.Popen(["/usr/bin/open", SETTINGS_URL])  # noqa: S603 - fixed system tool
+        except OSError:
+            pass
+    raise ScreenError(NO_PERMISSION)
 
 
 async def capture_region(timeout_s: float = SELECT_TIMEOUT_S) -> Path | None:
@@ -41,6 +96,7 @@ async def capture_region(timeout_s: float = SELECT_TIMEOUT_S) -> Path | None:
     """
     if sys.platform != "darwin":
         raise ScreenError("Screen capture works on macOS only.")
+    ensure_screen_access()
     folder = Path(tempfile.mkdtemp(prefix="ic-screen-"))  # mode 0700
     path = folder / f"region-{uuid.uuid4().hex}.png"
     # -i interactive selection, -x no shutter sound, -o no window shadow, -r no DPI metadata
@@ -117,8 +173,10 @@ async def capture_front_window(
     """
     if sys.platform != "darwin":
         raise ScreenError("Screen capture works on macOS only.")
+    ensure_screen_access()
     windows = (list_windows or _list_windows)()
     picked = pick_window(windows, _our_pids())
+    log.info("window capture: %d windows listed, picked %s", len(windows), picked)
     folder = Path(tempfile.mkdtemp(prefix="ic-screen-"))  # mode 0700
     path = folder / f"window-{uuid.uuid4().hex}.png"
     if picked:
@@ -133,17 +191,24 @@ async def capture_front_window(
         *args,
         str(path),
         stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
     )
     try:
-        await asyncio.wait_for(proc.wait(), timeout_s)
+        _, err = await asyncio.wait_for(proc.communicate(), timeout_s)
     except TimeoutError:
         proc.kill()
         await proc.wait()
-    if path.exists() and path.stat().st_size > 0:
+        _remove(path)
+        raise ScreenError("Screen capture timed out. Try Analyze Screen again.") from None
+    size = path.stat().st_size if path.exists() else 0
+    detail = (err or b"").decode(errors="replace").strip()[:200]
+    log.info("screencapture %s exit=%s bytes=%d %s", args, proc.returncode, size, detail)
+    if size > 0:
         return path, label
     _remove(path)
-    return None
+    # One click never "cancels": an empty result is a failure the user must hear about.
+    reason = detail or f"exit code {proc.returncode}"
+    raise ScreenError(f"Couldn't capture the {label} window ({reason}). Try Analyze Screen again.")
 
 
 def _remove(path: Path) -> None:

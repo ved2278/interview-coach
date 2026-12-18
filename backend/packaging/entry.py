@@ -9,7 +9,12 @@ def _check_imports() -> int:
     import Quartz  # noqa: F401
     import Vision  # noqa: F401
 
-    print("macOS imports ok: Vision, Quartz, Foundation")
+    # Analyze Screen relies on these to detect and request Screen Recording access.
+    for name in ("CGPreflightScreenCaptureAccess", "CGRequestScreenCaptureAccess"):
+        if not hasattr(Quartz, name):
+            print(f"missing Quartz.{name}")
+            return 1
+    print("macOS imports ok: Vision, Quartz (screen access checks), Foundation")
     return 0
 
 

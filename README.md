@@ -171,6 +171,17 @@ later: no Terminal, Python or Node needed to run it.
 
 The app uses the same keys (Keychain), history and About you as the development version.
 
+**After installing an update:** the app isn't signed with a paid Apple Developer ID, so macOS
+ties Screen Recording and Microphone permission to each exact build. A new version can look
+ticked in System Preferences and still be refused. Analyze Screen then says so and opens the
+right settings page: select **Interview Coach** in Screen Recording, click **−**, quit and reopen
+the app, press Analyze Screen and allow it, then reopen the app once more. For the microphone:
+`tccutil reset Microphone io.github.ved2278.interviewcoach`, reopen the app and press Start
+Interview.
+
+**Logs:** `~/Library/Logs/InterviewCoach/backend.log` (also visible in Console.app). It records
+steps and sizes only, never transcripts, screen text or keys.
+
 ### Making a release
 
 1. Set the version in `desktop/src-tauri/tauri.release.conf.json`, `backend/pyproject.toml` and

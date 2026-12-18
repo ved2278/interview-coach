@@ -7,7 +7,9 @@ import sys
 
 import uvicorn
 
+from . import __version__
 from .config import ConfigError, Settings
+from .logs import setup_logging
 from .main import create_app
 from .watchdog import start_parent_watchdog
 
@@ -18,6 +20,11 @@ def main() -> int:
     except ConfigError as exc:
         print(f"interview-coach backend: {exc}", file=sys.stderr)
         return 2
+    log_file = setup_logging()
+    if log_file is not None:
+        import logging
+
+        logging.getLogger("app").info("backend %s starting (pid %d)", __version__, os.getpid())
     parent = os.environ.get("IC_PARENT_PID", "")
     start_parent_watchdog(int(parent) if parent.isdigit() else None)
     uvicorn.run(

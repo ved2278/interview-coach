@@ -73,19 +73,28 @@ class ScreenSolver:
             if got is None:  # Esc pressed, or nothing captured
                 await self._emit({"type": "screen_cancelled"})
                 return
-            path, _label = got
+            path, label = got
             try:
                 text = await asyncio.to_thread(self._ocr, path)
                 image = await asyncio.to_thread(self._prepare, path)
             finally:
                 self._discard(path)  # the screenshot never outlives this step
             text = text.strip()
+            # Sizes only: never the screen's text.
+            log.info(
+                "screen %s: captured %s, ocr %d chars, image %s bytes",
+                kind,
+                label,
+                len(text),
+                len(image[0]) if image else 0,
+            )
             if len(text) < MIN_TEXT_CHARS:
                 await self._emit({"type": "error", "message": NO_TEXT})
                 return
             data, mime = image if image else (None, "image/jpeg")
             await self._analyze(text[:MAX_TEXT_CHARS], data, mime)
         except ScreenError as exc:
+            log.warning("screen %s: %s", kind, exc)
             await self._emit({"type": "error", "message": str(exc)})
         except Exception:  # noqa: BLE001
             log.exception("screen analysis failed")
